@@ -381,3 +381,19 @@
     admission in `onboarding.py`).
 - Not checked: a running app, Postgres outside CI. Kanzo was unreachable; the board is not updated.
 - Next: the owner's word on the PR.
+
+## 2026-11-29 — #558 merged, #554 closed (Mac, from home)
+
+- Merged on the owner's word: #558 (retire a rate card, price another tenant, bound the
+  derivation). Main CI green at a0e8389d (run 46265179931, helm-kind too). #554 is closed.
+- The owner's merge was also the yes to the platform administrator pricing any tenant.
+- Main now carries two migrations since rc23 (`a9c1e3f5b7d8`, `b1d3f5a7c9e0`), so the next
+  release candidate is not a plain image bump.
+- Filed, not started: #559 (a scheduled-only card cannot be retired from the page), #560
+  (an inactive tenant can be given a card; needs a rule first), #561 (the rate cards list
+  shows the disk rate to three places).
+- Not checked: a running app, the migrations on Postgres outside CI. Kanzo was unreachable
+  all session; the board is not updated.
+- Still waiting on the owner: `approvals.yml`, `journeys` as a required check (#197), #363,
+  #480, the UI-literal counter correction on #476.
+- Next: on-site work at the office (rc23 is the published candidate).
