@@ -297,7 +297,7 @@ describe('RateCardsComponent', () => {
 
   it('retires a card that is only scheduled, from its own start to the instant', async () => {
     await setup(false);
-    const scheduled = '2099-03-01T00:00:30.500Z';
+    const scheduled = '2099-03-01T00:00:30.123456Z'; // microseconds, as the API returns them
     usage.rateCards.and.returnValue(of([CARD('now', null, '2026-11-15T00:00:00Z'), CARD('soon', 't1', scheduled, '0.0000005479')]));
     component.load();
     fixture.detectChanges();
@@ -316,8 +316,9 @@ describe('RateCardsComponent', () => {
     ]));
     component.load();
     fixture.detectChanges();
-    const chips = [...mine().querySelectorAll('.row')].map(r => r.querySelector('.chip')!.textContent);
-    expect(chips.sort()).toEqual(['cancelled', 'scheduled']); // the return stands; the card it replaced does not
+    const chip = (text: string) => [...mine().querySelectorAll('.row')].find(r => r.textContent!.includes(text))!.querySelector('.chip')!.textContent;
+    expect(chip('Pays the platform default from here')).toBe('scheduled'); // the return stands
+    expect(chip('card soon')).toBe('cancelled'); // the card it took the place of does not
     expect(mine().querySelector('.head .link')).toBeNull();
   });
 

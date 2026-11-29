@@ -47,7 +47,7 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
                 <div>
                   <strong>From {{ c.effective_from | date:'d MMM y, HH:mm' }}</strong>
                   @if (c.id === s.current?.id) { <span class="chip ok">in force</span> }
-                  @else if (isFuture(c)) { <span class="chip neutral">{{ takesOver(c) ? 'scheduled' : 'cancelled' }}</span> }
+                  @else if (isFuture(c)) { <span class="chip neutral">{{ scheduledAs(c) }}</span> }
                   @if (c.notes) { <p class="small muted">{{ c.notes }}</p> }
                 </div>
                 @if (c.use_default) {
@@ -225,10 +225,11 @@ export class RateCardsComponent implements OnInit {
     return !!s.id && (own || !!nextScheduled(s.cards, s.id)) && this.canAdd() && (this.platform() || s.id === this.ownTenant());
   }
 
-  /** A card that starts later is the one that will be in force at its own start: not
-   *  replaced by a card added after it for the same instant. */
-  takesOver(c: RateCard): boolean {
-    return inForce(this.cards(), c.tenant_id ?? null, new Date(c.effective_from))?.id === c.id;
+  /** A card that starts later: scheduled if it is the one in force at its own start;
+   *  otherwise a card added after it for the same instant took its place. */
+  scheduledAs(c: RateCard): string {
+    const winner = inForce(this.cards(), c.tenant_id ?? null, new Date(c.effective_from));
+    return !winner || winner.id === c.id ? 'scheduled' : winner.use_default ? 'cancelled' : 'replaced';
   }
 
   /** The platform default first, then each organisation that has a card (or is the caller's). */

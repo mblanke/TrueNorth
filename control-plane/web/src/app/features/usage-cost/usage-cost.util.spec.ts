@@ -2,7 +2,7 @@
 // Created: 2026-11-28T07:00:00Z
 import type { RateCard, RateCardIn, UsageInterval } from '@core/services/usage-api.service';
 import {
-  RateForm, diskPerMonth, inForce, isBucket, isoToLocal, nextScheduled, period, prefill, rangeGroups, rateCardBody, suggestRates,
+  RateForm, byInstant, diskPerMonth, inForce, isBucket, isoToLocal, nextScheduled, period, prefill, rangeGroups, rateCardBody, suggestRates,
   toHourly, toMonthly,
 } from './usage-cost.util';
 
@@ -146,7 +146,7 @@ describe('usage cost helpers', () => {
   });
 
   it('sends the exact instant the form was opened for, until the date is changed', () => {
-    const exactFrom = '2026-12-01T00:00:30.250Z';
+    const exactFrom = '2026-12-01T00:00:30.123456Z'; // microseconds, as the API returns them
     const f: RateForm = {
       effectiveFrom: isoToLocal(exactFrom), exactFrom, currency: 'CAD', vcpu: '0', ram: '0', diskMonth: '0', vm: '0',
       notes: '', platformWide: false, tenantId: 't1', useDefault: true,
@@ -155,6 +155,15 @@ describe('usage cost helpers', () => {
     expect((rateCardBody(f, now) as RateCardIn).effective_from).toBe(exactFrom);
     const moved = { ...f, effectiveFrom: '2026-12-02T09:00' };
     expect((rateCardBody(moved, now) as RateCardIn).effective_from).toBe(new Date('2026-12-02T09:00').toISOString());
+  });
+
+  it('orders instants as the API writes them: a dropped zero fraction, and microseconds', () => {
+    expect(byInstant('2026-12-01T00:00:30Z', '2026-12-01T00:00:30.500000Z')).toBeLessThan(0); // as strings: the other way
+    expect(byInstant('2026-12-01T00:00:30.123456Z', '2026-12-01T00:00:30.123Z')).toBeGreaterThan(0);
+    expect(byInstant('2026-12-01T00:00:30.123000Z', '2026-12-01T00:00:30.123Z')).toBe(0);
+    const c = (id: string, from: string) => ({ id, tenant_id: 't1', effective_from: from, created_at: '2026-11-01T00:00:00Z' } as RateCard);
+    const cards = [c('whole', '2026-11-20T00:00:30Z'), c('half', '2026-11-20T00:00:30.500000Z')];
+    expect(inForce(cards, 't1', new Date('2026-11-28T00:00:00Z'))!.id).toBe('half');
   });
 
   it('names the organisation a card is for, and builds a return to the default with no rates', () => {
