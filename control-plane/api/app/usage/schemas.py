@@ -19,14 +19,21 @@ def _utc(v: datetime) -> datetime:
 # A rate's start must carry its zone: a price guessed into the wrong zone starts hours off.
 ZonedDateTime = Annotated[AwareDatetime, AfterValidator(_utc)]
 Rate = Annotated[Decimal, Field(ge=0, le=Decimal("100000"), max_digits=14, decimal_places=6)]
+# Disk is entered per GB-month and stored per GB-hour (/730): six places would lose over 1%
+# of a common rate and turn a small one into 0.
+DiskRate = Annotated[Decimal, Field(ge=0, le=Decimal("100000"), max_digits=18, decimal_places=10)]
 
 
 class RateCardIn(BaseModel):
-    effective_from: ZonedDateTime = Field(..., description="With a time zone offset; the card prices time from here on")
+    effective_from: ZonedDateTime = Field(
+        ...,
+        description="With a time zone offset; the card prices time from here on. "
+        "In the past: the platform administrator only",
+    )
     currency: str = Field("CAD", pattern=r"^[A-Z]{3}$")
     per_vcpu_hour: Rate = Decimal(0)
     per_gb_ram_hour: Rate = Decimal(0)
-    per_gb_disk_hour: Rate = Field(Decimal(0), description="Per GB-hour; the page shows it per GB-month (x730)")
+    per_gb_disk_hour: DiskRate = Field(Decimal(0), description="Per GB-hour; the page shows it per GB-month (x730)")
     per_vm_hour: Rate = Field(Decimal(0), description="Per running VM-hour, e.g. guest OS licences")
     notes: str = Field("", max_length=1000)
     platform_wide: bool = Field(False, description="The default for every tenant (platform administrator only)")
@@ -68,6 +75,7 @@ class CostRow(Figures):
     intervals: int
     open: int = Field(..., description="Intervals still holding resources")
     approximate: bool = Field(..., description="Charged for the whole time held: no power history yet")
+    size_unknown: bool = Field(False, description="A range whose template declares no size: its cost is not known")
 
 
 class CostReportOut(BaseModel):
@@ -93,6 +101,7 @@ class UsageIntervalOut(Figures):
     approximate: bool
     open: bool
     compute: bool = Field(..., description="False: the VMs were off (stopped), disk only")
+    size_unknown: bool = Field(False, description="The template declares no size: this cost is not known")
     range_name: str | None = Field(None, description="None once the range row is gone")
     course_name: str | None = None
     class_name: str | None = None

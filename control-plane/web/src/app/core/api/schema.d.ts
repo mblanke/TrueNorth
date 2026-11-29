@@ -9951,7 +9951,8 @@ export interface paths {
         put?: never;
         /**
          * Add a rate card (a new price)
-         * @description A new price from ``effective_from`` on. Platform-wide needs a platform administrator.
+         * @description A new price from ``effective_from`` on. Platform-wide needs a platform administrator,
+         *     and so does a start in the past: a back-dated card reprices cost already reported.
          *     Audit-logged.
          */
         post: operations["create_rate_card_usage_rate_cards_post"];
@@ -13459,6 +13460,12 @@ export interface components {
             open: number;
             /** Ram Gb Hours */
             ram_gb_hours: number;
+            /**
+             * Size Unknown
+             * @description A range whose template declares no size: its cost is not known
+             * @default false
+             */
+            size_unknown?: boolean;
             /** Tenant Id */
             tenant_id: string | null;
             /**
@@ -19055,7 +19062,7 @@ export interface components {
             /**
              * Effective From
              * Format: date-time
-             * @description With a time zone offset; the card prices time from here on
+             * @description With a time zone offset; the card prices time from here on. In the past: the platform administrator only
              */
             effective_from: string;
             /**
@@ -22011,6 +22018,12 @@ export interface components {
              * @description None once the range row is gone
              */
             range_name?: string | null;
+            /**
+             * Size Unknown
+             * @description The template declares no size: this cost is not known
+             * @default false
+             */
+            size_unknown?: boolean;
             /**
              * Source
              * @description lab, class_seat, class_shared or unattributed

@@ -2,16 +2,21 @@
 # Created: 2026-11-28T02:58:11Z
 """The tenant-scoping guard, applied to the usage and cost section (ADR 0003).
 
-tests/api/test_tenant_scoping_guard.py scans ``app/routers/*.py`` only; usage and cost
-lives in its own section package, so this runs the same two detectors over
-``app/usage/`` with no baseline: every by-id lookup of a tenant-owned model
-carries a tenant predicate or a justified ``# tenant-safe:`` waiver.
+tests/api/test_tenant_scoping_guard.py scans all of ``app/`` against a baseline; this
+runs the same two detectors over ``app/usage/`` with no baseline and no blanket waiver:
+every by-id lookup of a tenant-owned model carries a tenant predicate or a justified
+``# tenant-safe:`` comment.
+
+What the pattern cannot see: it matches ``db.query(Model)`` with one bare model, so the
+column queries (``db.query(Model.id, Model.name)``) and the ``_tenant_filter(...)`` calls
+in this section are outside it. Those are held by behaviour instead, in
+tests/api/test_usage_cost.py: ``test_names_come_only_from_the_callers_own_tenant`` and the
+"tenancy and access" tests, each of which fails when its filter is removed.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,7 +52,7 @@ def test_the_section_has_no_unscoped_by_id_lookups():
             model, body = m.group(1), m.group(2)
             if model not in tenanted or not g.BY_ID.search(body) or "tenant_id" in body:
                 continue
-            if re.search(r"user\.id|user_id", body) or _waived(src, m.start()):
+            if _waived(src, m.start()):
                 continue
             out.append(f"{f.name}:{_line(src, m.start())} query({model}) by id")
         for m in g.DB_GET.finditer(src):

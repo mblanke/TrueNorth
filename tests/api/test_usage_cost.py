@@ -435,7 +435,7 @@ def test_a_students_drill_down_lists_each_interval(client, priced):
     assert iv["course_name"] == "SOC Analyst" and iv["class_name"] is None
 
 
-def test_a_rate_card_is_added_audited_and_platform_wide_needs_the_platform_admin(client, priced):
+def test_a_rate_card_is_added_audited_and_platform_wide_needs_the_platform_admin(client, priced, clock):
     w = priced
     card = {"effective_from": "2026-12-01T00:00:00-05:00", "per_vcpu_hour": "0.02", "currency": "CAD"}
     with acting(real_user(w["db"], UserRole.admin, w["b"])):
@@ -795,3 +795,203 @@ def test_every_formula_lead_character_is_quoted(lead):
     from app.usage.report import _safe
 
     assert _safe(lead + "x") == "'" + lead + "x" and _safe("x" + lead) == "x" + lead
+
+
+# ── review findings (#554, #556): each rule has a test that fails without it ─
+@pytest.fixture
+def clock(monkeypatch):
+    """The router's clock, pinned a day after the fixtures' usage."""
+    now = T0 + 25 * H
+    monkeypatch.setattr("app.usage.router._now", lambda: now)
+    return now
+
+
+def test_only_the_platform_admin_adds_a_card_that_starts_in_the_past(client, priced, clock):
+    w = priced
+    past = {"effective_from": (clock - 24 * H).isoformat(), "per_vcpu_hour": "0"}
+    with acting(real_user(w["db"], UserRole.admin, w["b"])):
+        resp = client.post("/usage/rate-cards", json=past)
+        assert resp.status_code == 403 and "past" in resp.json()["detail"]
+        # a browser's clock a little behind the server's is still "now"
+        just_now = {**past, "effective_from": (clock - timedelta(minutes=2)).isoformat()}
+        assert client.post("/usage/rate-cards", json=just_now).status_code == 201
+        later = {**past, "effective_from": (clock + H).isoformat()}
+        assert client.post("/usage/rate-cards", json=later).status_code == 201
+    mine = w["db"].query(RateCard).filter(RateCard.tenant_id == w["b"]).all()
+    assert len(mine) == 2
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):  # tenant A is the platform tenant here
+        assert client.post("/usage/rate-cards", json={**past, "platform_wide": True}).status_code == 201
+        assert client.post("/usage/rate-cards", json=past).status_code == 201
+
+
+def test_a_small_disk_rate_keeps_its_figure(client, priced, clock):
+    w = priced
+    card = {"effective_from": (clock + H).isoformat(), "per_gb_disk_hour": "0.0000273973"}  # 0.02 a GB-month
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):
+        resp = client.post("/usage/rate-cards", json=card)
+        assert resp.status_code == 201, resp.text
+        assert float(resp.json()["per_gb_disk_hour"]) * 730 == pytest.approx(0.02, rel=1e-5)
+        too_fine = {**card, "per_vcpu_hour": "0.0000001"}
+        assert client.post("/usage/rate-cards", json=too_fine).status_code == 422
+
+
+def test_group_by_tenant_survives_a_range_with_no_tenant(client, priced):
+    w = priced
+    r = _range(w["db"], w["a"], w["tpl"])
+    r.tenant_id = None
+    w["db"].commit()
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):
+        resp = client.get("/usage/cost", params=_q(group_by="tenant"))
+    assert resp.status_code == 200, resp.text
+    row = next(x for x in resp.json()["rows"] if x["key"] == "no-tenant:")
+    assert row["label"] == "No organisation" and row["tenant_id"] is None
+
+
+def test_a_seat_whose_range_was_never_built_costs_nothing(world):
+    w = world
+    db = w["db"]
+    cls = _class(w)
+    cr = _class_range(w, cls, "seat", T0, entry=_entry(w, cls, w["ann"], T0))
+    rng = db.get(Range, cr.range_id)
+    rng.state = RangeState.created
+    db.flush()
+    db.query(RangeStateEvent).filter(RangeStateEvent.range_id == rng.id).delete()
+    db.flush()
+    assert derive(db, {w["a"]}, T0, T0 + 100 * H, now=T0 + 100 * H) == []
+    # once its build starts, it pays from there
+    rng.state = RangeState.provisioning
+    db.flush()
+    db.query(RangeStateEvent).filter(RangeStateEvent.range_id == rng.id).delete()
+    _event(db, rng.id, w["a"], T0 + 90 * H, "created", "provisioning")
+    ivs = derive(db, {w["a"]}, T0, T0 + 100 * H, now=T0 + 100 * H)
+    assert _hours(ivs, user_id=w["ann"].id) == pytest.approx(10)
+
+
+@pytest.mark.parametrize("yaml", ["name: nothing\n", "nodes: []\n"])
+def test_a_range_whose_template_declares_no_size_says_so(client, priced, yaml):
+    w = priced
+    _range(w["db"], w["a"], _template(w["db"], w["a"], yaml=yaml))
+    w["db"].commit()
+    ivs = derive(w["db"], {w["a"]}, T0 - H, T0 + 24 * H, now=T0 + 24 * H)
+    assert [iv.size_known for iv in ivs if iv.source == UNATTRIBUTED] == [False]
+    assert all(iv.size_known for iv in ivs if iv.source == LAB)
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):
+        rows = client.get("/usage/cost", params=_q()).json()["rows"]
+        csv_text = client.get("/usage/cost.csv", params=_q()).text
+    flagged = {r["key"].split(":")[0]: r["size_unknown"] for r in rows}
+    assert flagged == {str(w["ann"].id): False, "unattributed": True}
+    assert csv_text.splitlines()[0].endswith(",approximate,size_unknown")
+    assert {line.rsplit(",", 1)[1] for line in csv_text.splitlines()[1:]} == {"yes", "no"}
+
+
+def test_another_tenants_student_and_nobody_get_the_same_answer(client, priced):
+    w = priced
+    bea = _usage_in_b(w)
+    w["db"].commit()
+    c = real_tenant(w["db"], "cost-c")
+    with acting(real_user(w["db"], UserRole.admin, c.id)):
+        foreign = client.get(f"/usage/cost/students/{bea.id}", params=_q())
+        nobody = client.get(f"/usage/cost/students/{uuid.uuid4()}", params=_q())
+    assert foreign.status_code == nobody.status_code == 404
+    assert foreign.json() == nobody.json() == {"detail": "Student not found"}
+    with acting(real_user(w["db"], UserRole.admin, w["b"])):
+        assert client.get(f"/usage/cost/students/{bea.id}", params=_q()).status_code == 200
+
+
+def test_the_drill_down_names_the_range_the_course_and_the_class(client, priced):
+    w = priced
+    cls = _class(w)
+    cr = _class_range(w, cls, "seat", T0, T0 + 3 * H, entry=_entry(w, cls, w["ann"], T0))
+    w["db"].get(Range, cr.range_id).name = "Seat range 7"
+    w["db"].commit()
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):
+        body = client.get(f"/usage/cost/students/{w['ann'].id}", params=_q()).json()
+    seat = next(iv for iv in body["intervals"] if iv["source"] == "class_seat")
+    assert (seat["range_name"], seat["course_name"], seat["class_name"]) == (
+        "Seat range 7",
+        "SOC Analyst",
+        "C201-26-04",
+    )
+
+
+def test_names_come_only_from_the_callers_own_tenant(world):
+    """The lookups carry their own tenant filter: an id from another tenant that reached
+    them (a roll-call entry linked across tenants, say) would still get no name."""
+    from app.usage import report
+    from app.usage.router import _names
+
+    w = world
+    db = w["db"]
+    wb = _other_tenant(w)
+    bea = _student(db, w["b"], "bea")
+    cls_b = _class(wb)
+    rng_b = _range(db, w["b"], wb["tpl"])
+    shared = Course(id=uuid.uuid4(), name="Shared Course", tenant_id=None)
+    db.add(shared)
+    db.flush()
+    theirs = {
+        report.GroupBy.student: bea.id,
+        report.GroupBy.course: wb["course"].id,
+        report.GroupBy.class_: cls_b.id,
+        report.GroupBy.tenant: w["b"],
+    }
+    for by, their_id in theirs.items():
+        assert report._names(db, by, {str(their_id)}, {w["a"]}) == {}, by
+        assert str(their_id) in report._names(db, by, {str(their_id)}, {w["b"]})
+        assert str(their_id) in report._names(db, by, {str(their_id)}, None)
+    by_course = report._names(db, report.GroupBy.course, {str(shared.id)}, {w["a"]})
+    assert by_course == {str(shared.id): "Shared Course"}
+
+    class Iv:
+        range_id, course_id, class_id = rng_b.id, wb["course"].id, cls_b.id
+
+    assert _names(db, [Iv], {w["a"]}) == ({}, {}, {})
+    assert [len(d) for d in _names(db, [Iv], {w["b"]})] == [1, 1, 1]
+
+
+def test_a_lab_started_for_a_class_session_is_that_classes(world):
+    from app.classes.models import ClassSession
+    from app.scheduler.models import EventState, ScheduledEvent
+
+    w = world
+    db = w["db"]
+    cls = _class(w)
+
+    def booked(tenant) -> uuid.UUID:
+        ev = ScheduledEvent(
+            name="session", state=EventState.scheduled, tenant_id=tenant, start_time=T0, end_time=T0 + 3 * H
+        )
+        db.add(ev)
+        db.flush()
+        return ev.id
+
+    event_id, other_event = booked(w["a"]), booked(w["b"])
+    db.add(ClassSession(id=uuid.uuid4(), class_id=cls.id, event_id=event_id, tenant_id=w["a"]))
+    theirs = _class(_other_tenant(w))
+    db.add(ClassSession(id=uuid.uuid4(), class_id=theirs.id, event_id=other_event, tenant_id=w["b"]))
+    _lab(w, w["ann"], T0, T0 + H, booking_id=event_id)
+    _lab(w, w["ann"], T0 + 2 * H, T0 + 3 * H)
+    _lab(w, w["ann"], T0 + 4 * H, T0 + 5 * H, booking_id=other_event)  # another tenant's session: no class
+    db.flush()
+    ivs = sorted(derive(db, {w["a"]}, T0, T0 + 9 * H, now=T0 + 9 * H), key=lambda i: i.start)
+    assert [iv.class_id for iv in ivs] == [cls.id, None, None]
+
+
+@pytest.mark.parametrize("name", [" =1+1", "   @SUM(A1)", "  -2"])
+def test_a_formula_behind_leading_spaces_is_quoted_too(name):
+    from app.usage.report import _safe
+
+    assert _safe(name) == "'" + name
+    assert _safe(" plain name") == " plain name" and _safe("a=b") == "a=b"
+
+
+def test_a_torn_down_seat_and_a_deleted_range_before_the_period_are_not_loaded(world):
+    w = world
+    db = w["db"]
+    cls = _class(w)
+    _class_range(w, cls, "seat", T0, T0 + 2 * H, entry=_entry(w, cls, w["ann"], T0))
+    for r in db.query(Range).all():
+        r.deleted_at = T0 + 2 * H
+    db.flush()
+    assert derive(db, {w["a"]}, T0 + 3 * H, T0 + 9 * H, now=T0 + 9 * H) == []
+    assert derive(db, {w["a"]}, T0 + H, T0 + 9 * H, now=T0 + 9 * H) != []

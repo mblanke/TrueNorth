@@ -15,13 +15,15 @@ POST /usage/rate-cards                         usage:admin (+ platform admin: pl
 Only admins hold these: Instructors, Observers and Students never see what a Student costs.
 A tenant admin sees their own tenant. A platform administrator sees every tenant, or one
 with ``tenant_id``. A rate card is never edited: a new price is a new card from a later
-``effective_from``, so a report of a past month keeps the price it was run at.
+``effective_from``, so a report of a past month keeps the price it was run at. Only the
+platform administrator can add a card that starts in the past (to price history on a new
+install, or to correct it); a tenant admin's card starts now or later.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.responses import Response
@@ -44,6 +46,8 @@ router = APIRouter(prefix="/usage", tags=["usage"])
 _READ = require_permission(Permission.USAGE_READ)
 _ADMIN = require_permission(Permission.USAGE_ADMIN)
 MAX_CARDS = 500
+# How far behind the server's clock a tenant admin's "now" may be before it is the past.
+PAST_SKEW = timedelta(minutes=5)
 
 
 def _now() -> datetime:
@@ -117,6 +121,7 @@ def cost_report(
                 intervals=r.intervals,
                 open=r.open,
                 approximate=r.approximate,
+                size_unknown=r.size_unknown,
                 **_figures(r.priced),
             )
             for r in rows
@@ -155,15 +160,18 @@ def student_cost(
 ) -> StudentCostOut:
     start, end = _period(period_from, period_to)
     scope = _scope(db, user, None)
+    found = report.student_intervals(db, scope, user_id, start, end, _now())
     if scope is not None:
-        # A deleted Student's history stays readable; another tenant's Student is not found.
-        other = db.query(User.tenant_id).filter(User.id == user_id).scalar()
-        if other is not None and other not in scope:
+        # tenant-safe: reads the tenant only to compare it with the caller's scope.
+        home = db.query(User.tenant_id).filter(User.id == user_id).scalar()
+        # Another tenant's Student and an id that is nobody's get the same answer, so the
+        # route cannot be used to tell them apart. A deleted Student of this tenant has no
+        # row either: their history stays readable while there is any.
+        if home not in scope and (home is not None or not found):
             raise HTTPException(404, "Student not found")
     total = Priced()
     items = []
-    found = report.student_intervals(db, scope, user_id, start, end, _now())
-    names = _names(db, [iv for iv, _ in found])
+    names = _names(db, [iv for iv, _ in found], scope)
     for iv, p in found:
         total.add(p)
         items.append(
@@ -182,6 +190,7 @@ def student_cost(
                 approximate=iv.approximate,
                 open=iv.open,
                 compute=iv.compute,
+                size_unknown=not iv.size_known,
                 range_name=names[0].get(iv.range_id),
                 course_name=names[1].get(iv.course_id),
                 class_name=names[2].get(iv.class_id),
@@ -205,10 +214,14 @@ def list_rate_cards(db: Session = Depends(get_db), user: CurrentUser = Depends(_
 
 @router.post("/rate-cards", response_model=RateCardOut, status_code=201, summary="Add a rate card (a new price)")
 def create_rate_card(body: RateCardIn, db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)) -> RateCard:
-    """A new price from ``effective_from`` on. Platform-wide needs a platform administrator.
+    """A new price from ``effective_from`` on. Platform-wide needs a platform administrator,
+    and so does a start in the past: a back-dated card reprices cost already reported.
     Audit-logged."""
-    if body.platform_wide and not is_platform_admin(user, db):
+    platform = is_platform_admin(user, db)
+    if body.platform_wide and not platform:
         raise HTTPException(403, "Only a platform administrator can set the platform default rate card")
+    if not platform and body.effective_from < _now() - PAST_SKEW:
+        raise HTTPException(403, "Only a platform administrator can add a rate card that starts in the past")
     tenant = None if body.platform_wide else tenant_uuid(user)
     card = RateCard(
         id=uuid.uuid4(),
@@ -243,12 +256,16 @@ def create_rate_card(body: RateCardIn, db: Session = Depends(get_db), user: Curr
     return card
 
 
-def _names(db: Session, intervals: list) -> tuple[dict, dict, dict]:
-    """The range, course and class names the drill-down shows, by id; a deleted one is absent."""
+def _names(db: Session, intervals: list, scope: set[uuid.UUID] | None) -> tuple[dict, dict, dict]:
+    """The range, course and class names the drill-down shows, by id; a deleted one is absent,
+    and so is one outside ``scope``."""
 
     def look(model, ids: set) -> dict:
         ids = {i for i in ids if i is not None}
-        return dict(db.query(model.id, model.name).filter(model.id.in_(ids)).all()) if ids else {}
+        if not ids:
+            return {}
+        found = db.query(model.id, model.name).filter(model.id.in_(ids)).filter(report.in_scope(model, scope))
+        return dict(found.all())
 
     return (
         look(Range, {iv.range_id for iv in intervals}),

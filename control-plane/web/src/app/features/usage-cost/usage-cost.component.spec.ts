@@ -3,13 +3,14 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { ApiService } from '@core/services/api.service';
 import { AuthService } from '@core/services/auth.service';
 import { NotificationService } from '@core/services/notification.service';
 import { CostReport, CostRow, RateCard, UsageApiService } from '@core/services/usage-api.service';
 import { RateCardsComponent } from './rate-cards.component';
 import { UsageCostComponent } from './usage-cost.component';
+import { money } from './usage-cost.util';
 
 const FIG = {
   vcpu_hours: 0, ram_gb_hours: 0, disk_gb_hours: 0, vm_hours: 10, cost_vcpu: 0, cost_ram: 0, cost_disk: 0, cost_vm: 0,
@@ -128,6 +129,40 @@ describe('UsageCostComponent', () => {
     expect(usage.cost).toHaveBeenCalledWith(jasmine.objectContaining({ tenantId: 't2' }));
   });
 
+  it('ignores a slow answer to an earlier question', async () => {
+    await setup();
+    const slow = new Subject<CostReport>();
+    usage.cost.and.returnValues(slow, of({ ...REPORT, group_by: 'class', rows: [ROW('c1', 'C201-26-04', 400)] }));
+    component.setGroup('course');
+    component.setGroup('class');
+    slow.next({ ...REPORT, group_by: 'course', rows: [ROW('k1', 'Old answer', 1)] });
+    fixture.detectChanges();
+    expect(component.report()!.group_by).toBe('class');
+    expect(el.textContent).not.toContain('Old answer');
+  });
+
+  it('marks a row whose range has no known size, and prices the drill-down in its own currency', async () => {
+    await setup();
+    usage.cost.and.returnValue(of({ ...REPORT, rows: [ROW('u-fox', 'OCdt Jamie Fox', 90, { size_unknown: true, currency: 'EUR' })] }));
+    usage.student.and.returnValue(of({
+      user_id: 'u-fox', period_from: REPORT.period_from, period_to: REPORT.period_to, totals: { ...FIG, cost_total: 90, currency: 'EUR' },
+      intervals: [{
+        ...FIG, cost_total: 90, currency: 'EUR', source: 'lab', source_id: 'l1', range_id: 'r1', course_id: 'c1', class_id: null,
+        start: '2026-11-25T18:00:00Z', end: '2026-11-25T21:30:00Z', vcpu: 4, ram_gb: 8, disk_gb: 120, vms: 1,
+        approximate: false, open: false, compute: true, size_unknown: false, range_name: 'lab-fox', course_name: null, class_name: null,
+      }],
+    }));
+    component.load();
+    fixture.detectChanges();
+    expect(el.querySelector('tbody')!.textContent).toContain('size not known');
+    component.select(component.rows()[0]);
+    fixture.detectChanges();
+    const lines = [...el.querySelectorAll('.drill .line')].map(l => l.textContent);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const l of lines) expect(l).toContain(money(90, 'EUR'));
+    expect(money(90, 'EUR')).not.toBe(money(90, 'CAD'));
+  });
+
   it('says why when the report fails', async () => {
     await setup();
     usage.cost.and.returnValue(throwError(() => new HttpErrorResponse({ status: 403, error: { detail: 'Not permitted' } })));
@@ -197,14 +232,39 @@ describe('RateCardsComponent', () => {
     expect(component.form()).toBeNull();
   });
 
-  it('shows the form error instead of sending a card in the past', async () => {
-    await setup(true);
+  it('shows the form error instead of sending an organisation admin\'s card in the past', async () => {
+    await setup(false);
     component.open();
     component.form.set({ ...component.form()!, effectiveFrom: '2020-01-01T00:00' });
     component.save();
     fixture.detectChanges();
     expect(usage.createRateCard).not.toHaveBeenCalled();
     expect(el.querySelector('[role="alert"]')!.textContent).toContain('never changes');
+  });
+
+  it('lets the platform administrator start a card in the past, and says what that does', async () => {
+    await setup(true);
+    component.open();
+    fixture.detectChanges();
+    expect(el.querySelector('aside')!.textContent).toContain('reprices cost already reported');
+    component.form.set({ ...component.form()!, effectiveFrom: '2020-01-01T00:00' });
+    component.save();
+    expect(usage.createRateCard).toHaveBeenCalledWith(jasmine.objectContaining({ platform_wide: true }));
+  });
+
+  it('starts the platform default from the platform default, not from the administrator\'s own organisation', async () => {
+    await setup(true);
+    usage.rateCards.and.returnValue(of([
+      CARD('now', null, '2026-11-15T00:00:00Z'), { ...CARD('own', 't1', '2026-11-01T00:00:00Z'), per_vcpu_hour: '0.012000' },
+    ]));
+    component.load();
+    component.open();
+    expect(component.form()!.platformWide).toBeTrue();
+    expect(component.form()!.vcpu).toBe('0.018');
+    component.setScope(false);
+    expect(component.form()!.vcpu).toBe('0.012');
+    component.setScope(true);
+    expect(component.form()!.vcpu).toBe('0.018');
   });
 
   it('fills the rates from the helper', async () => {
