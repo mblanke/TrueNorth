@@ -7,14 +7,15 @@ Admins only. Instructors, Observers and Students never see it. Code: `control-pl
 
 | Source | Interval | Charged to |
 |---|---|---|
-| Self-serve lab | `provisioning_at` → destroyed (else `ended_at`, else now) | the lab's Student. **Exact**: labs are never stopped and started. |
-| Class seat range | `class_ranges.built_at` → `torn_down_at` / now | the roll-call entry's Student |
+| Lab | `provisioning_at` → destroyed (else `ended_at`, else now) | the lab's Student. **Exact**: labs are never stopped and started. A lab started for a class session counts under that class; any other lab is self-serve. |
+| Class seat range | `class_ranges.built_at` → `torn_down_at` / now | the roll-call entry's Student. A seat whose range was never built (still `created`, no state event) costs nothing. |
 | Class shared range | the same | split evenly over who was on the roll call at each moment (`joined_at` → `removed_at`; pending entries never count) |
 | Any other range | `ranges.created_at` → deleted / destroyed / now | **Unattributed**, its own line per tenant, never dropped |
 
 Sizes:
 - **Labs:** the lab's own `vcpu`, `ram_mb` and `disk_gb`. The VM count comes from the range's template.
 - **Other ranges:** the template's sizes (`range_topology.template_demand`). Every clone is a full copy today, so disk is the full template size.
+- **No size.** A template that declares no machines gives a range no size. Its time is counted at zero and the row is marked `size_unknown` ("size not known" on the page, a column in the CSV), so a zero there is not read as free.
 
 **Power history (S2, ADR 0021).** Every change of a range's state appends a row to `range_state_events`. Three writers add rows:
 - the worker's `update_range_state`;
@@ -41,9 +42,10 @@ Labs are not cut by events; their own timestamps are already exact.
 
 ## Rate cards
 
-- **Rates.** Each card sets a price per vCPU-hour, per GB-RAM-hour, per GB-disk-hour (shown as GB-month = ×730) and per VM-hour (licences). It also has a currency and an `effective_from`.
+- **Rates.** Each card sets a price per vCPU-hour, per GB-RAM-hour, per GB-disk-hour (shown as GB-month = ×730) and per VM-hour (licences). It also has a currency and an `effective_from`. Rates keep 6 decimal places; the disk rate keeps 10, because it is entered per month and divided by 730.
 - **Scope.** A card is either one tenant's or the platform default (`tenant_id` null). A tenant with no card of its own in force uses the platform default.
-- **Changing a price.** Add a new card with a later `effective_from`. Cards are never edited, so a past month keeps the price it ran at. An interval that crosses a price change is split there.
+- **Changing a price.** Add a new card with a later `effective_from`. Cards are never edited, and a tenant admin's card starts now or later, so a past month keeps the price it ran at. An interval that crosses a price change is split there.
+- **Back-dating.** Only the platform administrator can add a card that starts in the past, for their own organisation or as the platform default: to price history on a new install, or to correct it. Such a card reprices cost already reported from its date on. It is audit-logged like every card. (Decided by the owner, 2026-11-28, #554.)
 - **No card in force.** Time with no card in force is counted but not costed. It shows as `unpriced_hours`.
 - **Who can add cards.** Adding a card needs `usage:admin` and is audit-logged. A platform-wide card needs the platform administrator (`PLATFORM_TENANT_ID`).
 
@@ -66,6 +68,8 @@ Split RAM and disk out the same way if you want them priced separately.
 - **Defaults.** The period defaults to the start of this month (UTC) up to now.
 - **Who sees what.** A tenant admin sees their own tenant. The platform administrator sees every tenant, or one tenant with `tenant_id`.
 - **Deleted Students.** A deleted Student's history stays in the report, labelled "Deleted Student".
+- **The drill-down.** Each interval names its range, course and class. To a tenant admin, another tenant's Student and an id that is nobody's both answer 404.
+- **A range with no tenant** (legacy rows) is its own line, "No organisation", when grouped by tenant.
 
 ## The page (S3)
 
@@ -74,14 +78,15 @@ Split RAM and disk out the same way if you want them priced separately.
 - **Cost tab.**
   - The top shows the period's total, split into compute and disk. Grouped by Student, it also shows the unattributed amount and the highest-cost Student.
   - The table groups by Student, course or class; the platform administrator also gets Organisation and can pick one organisation.
-  - Periods: this month, last month, or the last 30 days. Months follow the browser's time zone.
+  - Periods: this month, last month, or the last 7 days. Months follow the browser's time zone.
   - Rows are sortable. Named rows come first; unattributed, self-serve and "no class" rows come last.
   - Clicking a Student opens their drill-down: one block per range, with running, stopped (disk only) and approximate hours, and every stretch on demand.
   - "Download CSV" fetches the same rows through the API client, so the sign-in token goes with it.
 - **Rate cards tab.**
   - Lists the platform default and each organisation's cards, newest first, marked "in force" or "scheduled".
-  - "New rate card" needs `usage:admin`. Only the platform administrator can choose the platform default.
-  - The disk rate is entered per GB-month and stored per GB-hour (÷ 730, 6 decimal places).
+  - "New rate card" needs `usage:admin`. Only the platform administrator can choose the platform default, or a start in the past.
+  - The form starts from the rates of the card in force for whoever the new card is for; changing "Applies to" starts it again from that scope's rates.
+  - The disk rate is entered per GB-month and stored per GB-hour (÷ 730, 10 decimal places).
   - A helper works out rates from hardware cost, the years it is paid off over, monthly running cost, expected use and capacity. It stores nothing.
 
 ## Next

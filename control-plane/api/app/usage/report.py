@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
+from sqlalchemy import true
 from sqlalchemy.orm import Session
 
 from ..classes.models import Class
@@ -35,11 +36,14 @@ class Row:
     intervals: int = 0
     open: int = 0
     approximate: bool = False
+    size_unknown: bool = False  # a range whose template declares no size: counted at zero
 
 
 def _key(iv: Interval, by: GroupBy) -> tuple[str, str | None]:
     """(row key, id to name it by); unattributed and self-serve get keys of their own."""
     if by is GroupBy.tenant:
+        if iv.tenant_id is None:  # a legacy range with no tenant: a line of its own
+            return "no-tenant:", None
         return str(iv.tenant_id), str(iv.tenant_id)
     if by is GroupBy.student:
         if iv.user_id is None:
@@ -55,7 +59,22 @@ def _key(iv: Interval, by: GroupBy) -> tuple[str, str | None]:
     return str(iv.class_id), str(iv.class_id)
 
 
-def _names(db: Session, by: GroupBy, ids: set[str]) -> dict[str, str]:
+def in_scope(model, tenant_ids: set[uuid.UUID] | None):
+    """The predicate that keeps a name lookup inside ``tenant_ids`` (None: every tenant).
+    A course with no tenant is shared by all of them. A Student is named whatever tenant
+    they belong to today: the ids come from this scope's own usage, and a Student moved to
+    another tenant since is still the one who ran it."""
+    if tenant_ids is None or model is User:
+        return true()
+    scope = list(tenant_ids)
+    if model is Tenant:
+        return Tenant.id.in_(scope)
+    if model is Course:
+        return Course.tenant_id.in_(scope) | Course.tenant_id.is_(None)
+    return model.tenant_id.in_(scope)
+
+
+def _names(db: Session, by: GroupBy, ids: set[str], tenant_ids: set[uuid.UUID] | None) -> dict[str, str]:
     uids = [uuid.UUID(i) for i in ids]
     if not uids:
         return {}
@@ -65,7 +84,8 @@ def _names(db: Session, by: GroupBy, ids: set[str]) -> dict[str, str]:
         GroupBy.class_: (Class, Class.name),
         GroupBy.tenant: (Tenant, Tenant.name),
     }[by]
-    return {str(i): n for i, n in db.query(model.id, col).filter(model.id.in_(uids)).all()}
+    found = db.query(model.id, col).filter(model.id.in_(uids)).filter(in_scope(model, tenant_ids)).all()
+    return {str(i): n for i, n in found}
 
 
 def _fallback_label(key: str, by: GroupBy) -> str:
@@ -77,6 +97,8 @@ def _fallback_label(key: str, by: GroupBy) -> str:
         return "Self-serve labs"
     if key.startswith("no-class:"):
         return "No class"
+    if key.startswith("no-tenant:"):
+        return "No organisation"
     return "Deleted Student" if by is GroupBy.student else "(deleted)"
 
 
@@ -115,9 +137,10 @@ def build(
         row.intervals += 1
         row.open += int(iv.open)
         row.approximate = row.approximate or iv.approximate
+        row.size_unknown = row.size_unknown or not iv.size_known
         if name_id:
             name_ids.add(name_id)
-    names = _names(db, by, name_ids)
+    names = _names(db, by, name_ids, tenant_ids)
     for row in rows.values():
         row.label = names.get(row.key) or _fallback_label(row.key, by)
     ordered = sorted(rows.values(), key=lambda r: (-r.priced.total, -r.priced.vcpu_hours, r.label))
@@ -155,6 +178,7 @@ CSV_COLUMNS = (
     "intervals",
     "open",
     "approximate",
+    "size_unknown",
 )
 
 
@@ -183,14 +207,16 @@ def to_csv(rows: list[Row]) -> str:
                 r.intervals,
                 r.open,
                 "yes" if r.approximate else "no",
+                "yes" if r.size_unknown else "no",
             ]
         )
     return buf.getvalue()
 
 
 def _safe(text: str) -> str:
-    """No spreadsheet formula injection from a name a person typed."""
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+    """No spreadsheet formula injection from a name a person typed. Some spreadsheets skip
+    leading spaces before they look for a formula, so those are skipped here too."""
+    return "'" + text if text[:1] in ("\t", "\r") or text.lstrip()[:1] in ("=", "+", "-", "@") else text
 
 
-__all__ = ["GroupBy", "Row", "UNATTRIBUTED", "build", "student_intervals", "to_csv", "CSV_COLUMNS"]
+__all__ = ["GroupBy", "Row", "UNATTRIBUTED", "build", "in_scope", "student_intervals", "to_csv", "CSV_COLUMNS"]

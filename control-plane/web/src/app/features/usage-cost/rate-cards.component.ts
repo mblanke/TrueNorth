@@ -9,7 +9,7 @@ import { RateCard, UsageApiService } from '@core/services/usage-api.service';
 import type { Tenant } from '@core/models';
 import { apiError } from '../ranges/range-capabilities';
 import {
-  HOURS_PER_MONTH, Helper, RateForm, inForce, isoToLocal, money, rate, rateCardBody, suggestRates,
+  HOURS_PER_MONTH, Helper, RateForm, inForce, isoToLocal, money, prefill, rate, rateCardBody, suggestRates,
 } from './usage-cost.util';
 
 interface Scope { id: string | null; name: string; cards: RateCard[]; current: RateCard | null }
@@ -64,7 +64,7 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
           <div class="head"><h2>New rate card</h2><button type="button" class="link" (click)="form.set(null)">Close</button></div>
           @if (platform()) {
             <label class="field"><span>Applies to</span>
-              <select class="input" [(ngModel)]="f.platformWide">
+              <select class="input" [ngModel]="f.platformWide" (ngModelChange)="setScope($event)">
                 <option [ngValue]="true">Platform default (every organisation without its own card)</option>
                 <option [ngValue]="false">{{ ownName() }}</option>
               </select></label>
@@ -73,7 +73,9 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
           }
           <label class="field"><span>In force from</span>
             <input class="input" type="datetime-local" [(ngModel)]="f.effectiveFrom">
-            <small>Your time zone ({{ tz }}). Now or later: cost already reported never changes.</small></label>
+            <small>Your time zone ({{ tz }}).
+              @if (platform()) { A date in the past reprices cost already reported from that date on. }
+              @else { Now or later: cost already reported never changes. }</small></label>
           <div class="two">
             <label class="field"><span>per vCPU-hour</span><input class="input" inputmode="decimal" [(ngModel)]="f.vcpu"></label>
             <label class="field"><span>per GB-RAM-hour</span><input class="input" inputmode="decimal" [(ngModel)]="f.ram"></label>
@@ -220,19 +222,24 @@ export class RateCardsComponent implements OnInit {
     const start = new Date();
     start.setDate(start.getDate() + 1);
     start.setHours(0, 0, 0, 0);
-    const own = this.ownTenant();
-    const base = inForce(this.cards(), own) ?? inForce(this.cards(), null);
+    const platformWide = this.platform();
     this.formError.set(null);
     this.form.set({
-      effectiveFrom: isoToLocal(start.toISOString()),
-      currency: base?.currency ?? 'CAD',
-      vcpu: base ? String(+base.per_vcpu_hour) : '0',
-      ram: base ? String(+base.per_gb_ram_hour) : '0',
-      diskMonth: base ? (+base.per_gb_disk_hour * HOURS_PER_MONTH).toFixed(4) : '0',
-      vm: base ? String(+base.per_vm_hour) : '0',
-      notes: '',
-      platformWide: this.platform(),
+      effectiveFrom: isoToLocal(start.toISOString()), notes: '', platformWide, ...this.startingRates(platformWide),
     });
+  }
+
+  /** The rates of the card in force for the scope the new card is for. An organisation with
+   *  no card of its own starts from the platform default it pays today. */
+  private startingRates(platformWide: boolean) {
+    const cards = this.cards(), own = this.ownTenant();
+    return prefill(cards, !platformWide && inForce(cards, own) ? own : null);
+  }
+
+  /** Changing who the card is for starts it again from that scope's rates. */
+  setScope(platformWide: boolean): void {
+    const f = this.form();
+    if (f) this.form.set({ ...f, platformWide, ...this.startingRates(platformWide) });
   }
 
   setHelper(key: keyof Helper, value: number | string): void {
@@ -248,7 +255,7 @@ export class RateCardsComponent implements OnInit {
   save(): void {
     const f = this.form();
     if (!f) return;
-    const body = rateCardBody(f);
+    const body = rateCardBody(f, new Date(), this.platform());
     if (typeof body === 'string') { this.formError.set(body); return; }
     this.busy.set(true);
     this.usage.createRateCard(body).subscribe({

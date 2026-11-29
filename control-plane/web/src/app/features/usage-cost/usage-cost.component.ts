@@ -105,6 +105,7 @@ type SortCol = 'label' | 'vm' | 'compute' | 'disk' | 'total';
                         @if (row.approximate) { <span class="chip warm" title="Part of this is approximate">≈ approx.</span> }
                         @if (row.open) { <span class="chip neutral" title="A range is still built: its cost runs to now">open</span> }
                         @if (row.unpriced_hours > 0) { <span class="chip">{{ hours(row.unpriced_hours) }} unpriced</span> }
+                        @if (row.size_unknown) { <span class="chip" title="A range whose template declares no size is counted at 0">size not known</span> }
                       </td>
                       <td class="num hide-sm">{{ hours(row.vm_hours) }}</td>
                       <td class="num">{{ money(compute(row), row.currency) }}</td>
@@ -150,10 +151,10 @@ type SortCol = 'label' | 'vm' | 'compute' | 'disk' | 'total';
                     <h3>{{ g.title }}</h3>
                     <p class="small muted">@if (g.context) { {{ g.context }} · }{{ g.size }} ·
                       {{ g.start | date:'d MMM' }} – {{ g.open ? 'now' : (g.end | date:'d MMM') }}</p>
-                    @if (g.running.hours > 0) { <div class="line"><span>Running {{ hours(g.running.hours) }}</span><span>{{ money(g.running.cost) }}</span></div> }
-                    @if (g.stopped.hours > 0) { <div class="line"><span>Stopped, disk only {{ hours(g.stopped.hours) }}</span><span>{{ money(g.stopped.cost) }}</span></div> }
-                    @if (g.approx.hours > 0) { <div class="line"><span>Counted as running {{ hours(g.approx.hours) }} <span class="chip warm">≈</span></span><span>{{ money(g.approx.cost) }}</span></div> }
-                    <div class="line"><strong>Range total</strong><strong>{{ money(g.total) }}</strong></div>
+                    @if (g.running.hours > 0) { <div class="line"><span>Running {{ hours(g.running.hours) }}</span><span>{{ money(g.running.cost, g.currency) }}</span></div> }
+                    @if (g.stopped.hours > 0) { <div class="line"><span>Stopped, disk only {{ hours(g.stopped.hours) }}</span><span>{{ money(g.stopped.cost, g.currency) }}</span></div> }
+                    @if (g.approx.hours > 0) { <div class="line"><span>Counted as running {{ hours(g.approx.hours) }} <span class="chip warm">≈</span></span><span>{{ money(g.approx.cost, g.currency) }}</span></div> }
+                    <div class="line"><strong>Range total</strong><strong>{{ money(g.total, g.currency) }}</strong></div>
                     @if (stretches()) {
                       <ul class="stretch">
                         @for (iv of g.intervals; track iv.start) {
@@ -312,11 +313,16 @@ export class UsageCostComponent implements OnInit {
     this.selected.set(null);
     this.error.set(null);
     this.report.set(null);
+    // Only the newest request may answer: a slow earlier one must not put rows on screen
+    // that do not match the grouping, period and CSV now selected.
+    const asked = ++this.asked;
     this.usage.cost(this.query()).subscribe({
-      next: r => this.report.set(r),
-      error: err => this.error.set(apiError(err)),
+      next: r => { if (asked === this.asked) this.report.set(r); },
+      error: err => { if (asked === this.asked) this.error.set(apiError(err)); },
     });
   }
+
+  private asked = 0;
 
   setGroup(g: GroupBy): void {
     if (g === this.groupBy()) return;

@@ -10,6 +10,7 @@ Source         Interval                                            Student
 lab            ``provisioning_at`` → destroyed (``state_since``     ``lab_sessions.user_id``
                once terminal), else ``ended_at``, else now
 class_seat     ``class_ranges.built_at`` → ``torn_down_at`` / now   roll-call entry's user
+               (nothing while its range was never built)
 class_shared   the same, split evenly over the class's roll call    each linked entry, for the
                at each moment                                       time it was on the roll call
 unattributed   ``ranges.created_at`` → deleted / destroyed / now    none (bookings, exercises,
@@ -17,7 +18,12 @@ unattributed   ``ranges.created_at`` → deleted / destroyed / now    none (book
 =============  ==================================================  ===========================
 
 Sizes are allocated, not measured: a lab's own ``vcpu``/``ram_mb``/``disk_gb``; a class or
-other range's template (``range_topology.template_demand``).
+other range's template (``range_topology.template_demand``). A template that declares no
+size gives an interval of zeros marked ``size_known`` False: its hours count, its cost is
+not zero but unknown, and the report says so.
+
+A lab started for a class session (``booking_id`` is the session's scheduled event) is that
+class's; any other lab is self-serve.
 
 Power history (usage S2, ADR 0021): a class or other range's interval is cut by its
 ``range_state_events`` into what each state paid for (``ledger.charge``): running and the
@@ -35,9 +41,10 @@ import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from ..classes.models import Class, ClassRange, ClassRangeKind, RollCallEntry, RollCallStatus
+from ..classes.models import Class, ClassRange, ClassRangeKind, ClassSession, RollCallEntry, RollCallStatus
 from ..course_releases.models import CourseRelease
 from ..lab_sessions import models as lab
 from ..lab_sessions.models import LabSession
@@ -67,6 +74,7 @@ class Interval:
     approximate: bool
     open: bool  # still holding resources at the time of the report
     compute: bool = True  # False: the VMs were off (stopped), disk only
+    size_known: bool = True  # False: the template declares no size, so the zeros are not a price
 
 
 def _aware(t: datetime | None) -> datetime | None:
@@ -96,7 +104,7 @@ class _Sizes:
             d = template_demand(yaml)
             self._cache[template_id] = (
                 (float(d.vcpu), d.ram_mb / 1024.0, float(d.disk_gb), float(d.vm_count), True)
-                if d
+                if d and d.vm_count  # no list, or a list with no machine in it: not a size
                 else (0.0, 0.0, 0.0, 0.0, False)
             )
         return self._cache[template_id]
@@ -120,6 +128,17 @@ def lab_intervals(db: Session, tenant_ids, start: datetime, end: datetime, now: 
         .filter(Range.id.in_({r.range_id for r in rows if r.range_id} or {uuid.uuid4()}))
         .all()
     )
+    # A lab started for a class session is that class's. Both sides are this tenant's rows.
+    bookings = {r.booking_id for r in rows if r.booking_id}
+    class_of = (
+        dict(
+            _tenant_filter(db.query(ClassSession.event_id, ClassSession.class_id), ClassSession.tenant_id, tenant_ids)
+            .filter(ClassSession.event_id.in_(bookings))
+            .all()
+        )
+        if bookings
+        else {}
+    )
     out: list[Interval] = []
     for s in rows:
         a = _aware(s.provisioning_at)
@@ -138,7 +157,7 @@ def lab_intervals(db: Session, tenant_ids, start: datetime, end: datetime, now: 
                 range_id=s.range_id,
                 user_id=s.user_id,
                 course_id=release_course.get(s.release_id),
-                class_id=None,
+                class_id=class_of.get(s.booking_id),
                 start=a,
                 end=max(a, b),
                 vcpu=float(s.vcpu),
@@ -204,7 +223,8 @@ def _split(base: Interval, attendance) -> list[Interval]:
 
 def class_intervals(db: Session, tenant_ids, start: datetime, end: datetime, now: datetime, sizes: _Sizes):
     q = _tenant_filter(db.query(ClassRange), ClassRange.tenant_id, tenant_ids)
-    rows = q.filter(ClassRange.built_at.isnot(None), ClassRange.built_at < end).all()
+    q = q.filter(ClassRange.built_at.isnot(None), ClassRange.built_at < end)
+    rows = q.filter(or_(ClassRange.torn_down_at.is_(None), ClassRange.torn_down_at > start)).all()
     if not rows:
         return []
     class_ids = {r.class_id for r in rows}
@@ -213,12 +233,24 @@ def class_intervals(db: Session, tenant_ids, start: datetime, end: datetime, now
     for e in db.query(RollCallEntry).filter(RollCallEntry.class_id.in_(class_ids)).all():
         entries.setdefault(e.class_id, []).append(e)
     by_id = {e.id: e for es in entries.values() for e in es}
-    events = _events(db, {r.range_id for r in rows if r.range_id})
+    range_ids = {r.range_id for r in rows if r.range_id}
+    events = _events(db, range_ids)
+    # ``built_at`` is stamped when the range row is made, before anything is built. A range
+    # still ``created`` with no event has never held anything: it costs nothing.
+    unbuilt = {
+        rid
+        for (rid,) in _tenant_filter(db.query(Range.id), Range.tenant_id, tenant_ids)
+        .filter(Range.id.in_(range_ids or {uuid.uuid4()}), Range.state == RangeState.created)
+        .all()
+        if rid not in events
+    }
     out: list[Interval] = []
     for r in rows:
+        if r.range_id in unbuilt:
+            continue
         a = _aware(r.built_at)
         b = _aware(r.torn_down_at) or now
-        vcpu, ram_gb, disk_gb, vms, _known = sizes.of(r.template_id)
+        vcpu, ram_gb, disk_gb, vms, known = sizes.of(r.template_id)
         base = Interval(
             tenant_id=r.tenant_id,
             source=CLASS_SEAT,
@@ -235,6 +267,7 @@ def class_intervals(db: Session, tenant_ids, start: datetime, end: datetime, now
             vms=vms,
             approximate=True,
             open=r.torn_down_at is None,
+            size_known=known,
         )
         parts = _refine(base, events.get(r.range_id))
         if r.kind == ClassRangeKind.shared.value:
@@ -270,6 +303,7 @@ def other_range_intervals(db: Session, tenant_ids, start: datetime, end: datetim
     owned = _attributed_ranges(db, tenant_ids)
     q = _tenant_filter(db.query(Range), Range.tenant_id, tenant_ids)
     q = q.filter(Range.state != RangeState.created, Range.created_at < end)
+    q = q.filter(or_(Range.deleted_at.is_(None), Range.deleted_at > start))
     rows = [r for r in q.all() if r.id not in owned]
     events = _events(db, {r.id for r in rows})
     out: list[Interval] = []
@@ -281,7 +315,7 @@ def other_range_intervals(db: Session, tenant_ids, start: datetime, end: datetim
             b, is_open = _aware(r.updated_at), False
         else:
             b, is_open = now, True
-        vcpu, ram_gb, disk_gb, vms, _known = sizes.of(r.template_id)
+        vcpu, ram_gb, disk_gb, vms, known = sizes.of(r.template_id)
         base = Interval(
             tenant_id=r.tenant_id,
             source=UNATTRIBUTED,
@@ -298,6 +332,7 @@ def other_range_intervals(db: Session, tenant_ids, start: datetime, end: datetim
             vms=vms,
             approximate=True,
             open=is_open,
+            size_known=known,
         )
         out.extend(_refine(base, events.get(r.id)))
     return out

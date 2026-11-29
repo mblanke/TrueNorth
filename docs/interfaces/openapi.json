@@ -6737,6 +6737,12 @@
             "title": "Ram Gb Hours",
             "type": "number"
           },
+          "size_unknown": {
+            "default": false,
+            "description": "A range whose template declares no size: its cost is not known",
+            "title": "Size Unknown",
+            "type": "boolean"
+          },
           "tenant_id": {
             "anyOf": [
               {
@@ -19753,7 +19759,7 @@
             "type": "string"
           },
           "effective_from": {
-            "description": "With a time zone offset; the card prices time from here on",
+            "description": "With a time zone offset; the card prices time from here on. In the past: the platform administrator only",
             "format": "date-time",
             "title": "Effective From",
             "type": "string"
@@ -19772,7 +19778,7 @@
                 "type": "number"
               },
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,15}0*$)\\d{0,8}\\.\\d{0,6}0*$)",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,19}0*$)\\d{0,8}\\.\\d{0,10}0*$)",
                 "type": "string"
               }
             ],
@@ -19872,7 +19878,6 @@
             "type": "string"
           },
           "per_gb_disk_hour": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Per Gb Disk Hour",
             "type": "string"
           },
@@ -26892,6 +26897,12 @@
             ],
             "description": "None once the range row is gone",
             "title": "Range Name"
+          },
+          "size_unknown": {
+            "default": false,
+            "description": "The template declares no size: this cost is not known",
+            "title": "Size Unknown",
+            "type": "boolean"
           },
           "source": {
             "description": "lab, class_seat, class_shared or unattributed",
@@ -58513,7 +58524,7 @@
         ]
       },
       "post": {
-        "description": "A new price from ``effective_from`` on. Platform-wide needs a platform administrator.\nAudit-logged.",
+        "description": "A new price from ``effective_from`` on. Platform-wide needs a platform administrator,\nand so does a start in the past: a back-dated card reprices cost already reported.\nAudit-logged.",
         "operationId": "create_rate_card_usage_rate_cards_post",
         "requestBody": {
           "content": {

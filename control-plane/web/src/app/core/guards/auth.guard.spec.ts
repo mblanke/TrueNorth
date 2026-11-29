@@ -153,6 +153,11 @@ describe('auth guards', () => {
   describe('pageGuard', () => {
     const cases: [UserRole, PageKey, boolean][] = [
       ['student', 'scoring', true],          // their own AARs (aar:read; scoped by the API)
+      ['admin', 'usageCost', true],           // what a Student costs: admins only (ADR 0021)
+      ['instructor', 'usageCost', false],
+      ['observer', 'usageCost', false],
+      ['range_ops', 'usageCost', false],
+      ['student', 'usageCost', false],
       ['student', 'telemetry', false],
       ['student', 'opsCenter', false],
       ['student', 'authoring', false],

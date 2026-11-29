@@ -340,3 +340,26 @@
     the course/class column in the Student view. Issue #549: the API accepts a back-dated
     rate card.
   - Next: merge #545, then #548, then the S3 PR; look at the page on TN-MGMT01.
+
+## 2026-11-28 — #555 and #550 merged; usage review fixes for #554 and #556 (Mac, from home)
+
+- Merged on the owner's word: #555 (log entry) and #550 (usage S3). #550 was stacked on an
+  old S2 head; it was rebuilt as main plus its one commit before CI. Main CI green at 150af23f.
+- #556 filed: the adversarial review's findings on S3.
+- Branch `fix/usage-review-554-556`: the fixes for #554 and #556.
+  - Owner decision (2026-11-28): a tenant admin still prices their own tenant, but only the
+    platform administrator adds a rate card that starts in the past. The API enforces it
+    (403); the page lets only the platform administrator pick a past date.
+  - API: `group_by=tenant` no longer fails on a range with no tenant; a seat whose range was
+    never built costs nothing; a template with no size is marked `size_unknown` (row, interval,
+    CSV column); another tenant's Student and nobody both answer 404; a lab started for a
+    class session counts under that class; the name lookups carry their own tenant filter;
+    the CSV formula guard looks past leading spaces; torn-down seats and deleted ranges from
+    before the period are not loaded.
+  - Disk rate: `rate_cards.per_gb_disk_hour` is NUMERIC(18, 10) (migration `a9c1e3f5b7d8`).
+  - Page: a new card starts from the rates of the scope it is for; the drill-down uses the
+    intervals' currency; a slow answer to an earlier question is ignored.
+- Left open in #554: a rate card cannot be retired; labs have no lower time bound in the
+  derivation; the report still derives the whole scope for one Student's drill-down.
+- Not checked: a running app, Postgres outside CI. Kanzo was unreachable; the board is not updated.
+- Next: the owner's word on the PR.

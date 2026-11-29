@@ -2,7 +2,7 @@
 // Created: 2026-11-28T07:00:00Z
 import type { RateCard, UsageInterval } from '@core/services/usage-api.service';
 import {
-  RateForm, inForce, isBucket, isoToLocal, period, rangeGroups, rateCardBody, suggestRates, toHourly,
+  RateForm, inForce, isBucket, isoToLocal, period, prefill, rangeGroups, rateCardBody, suggestRates, toHourly, toMonthly,
 } from './usage-cost.util';
 
 const FIG = {
@@ -35,7 +35,7 @@ describe('usage cost helpers', () => {
       iv({ start: '2026-11-02T16:00:00Z', end: '2026-11-03T09:00:00Z', compute: false, cost_total: 0.5 }),
       iv({ cost_total: 2 }),
       iv({ start: '2026-11-01T09:00:00Z', end: '2026-11-02T09:00:00Z', approximate: true, cost_total: 6 }),
-      iv({ range_id: 'r2', source: 'lab', range_name: null, class_name: null, start: '2026-11-05T10:00:00Z', end: '2026-11-05T12:00:00Z', cost_total: 1, vms: 1 }),
+      iv({ range_id: 'r2', source: 'lab', class_id: null, range_name: null, class_name: null, start: '2026-11-05T10:00:00Z', end: '2026-11-05T12:00:00Z', cost_total: 1, vms: 1 }),
     ]);
     expect(groups.map(g => g.key)).toEqual(['r1', 'r2']);
     const [seat, lab] = groups;
@@ -59,7 +59,7 @@ describe('usage cost helpers', () => {
     const b = body as Exclude<typeof body, string>;
     expect(b.effective_from).toBe('2026-12-01T05:00:00.000Z');
     expect(b.per_gb_disk_hour).toBe(toHourly(0.1095));
-    expect(b.per_gb_disk_hour).toBe('0.000150');
+    expect(b.per_gb_disk_hour).toBe('0.0001500000');
     expect(b.per_vcpu_hour).toBe('0.018000');
     expect(b.notes).toBe('storage');
     expect(b.platform_wide).toBeTrue();
@@ -74,6 +74,46 @@ describe('usage cost helpers', () => {
     expect(rateCardBody({ ...f, ram: '' }, now)).toContain('0 or more');
     expect(rateCardBody({ ...f, currency: 'cad' }, now)).toContain('3-letter');
     expect(rateCardBody({ ...f, effectiveFrom: '' }, now)).toContain('takes over');
+  });
+
+  it('keeps a small disk rate: 0.02 a GB-month is not stored 1.5% low, and none becomes 0', () => {
+    expect(Number(toHourly(0.02)) * 730).toBeCloseTo(0.02, 6);
+    expect(Number(toHourly(0.0003))).toBeGreaterThan(0);
+    expect(toMonthly(toHourly(0.02))).toBe('0.02');
+    const now = new Date('2026-11-28T10:00:00Z');
+    const f: RateForm = { effectiveFrom: isoToLocal('2026-12-01T00:00:00Z'), currency: 'CAD', vcpu: '0', ram: '0',
+      diskMonth: '0.00000001', vm: '0', notes: '', platformWide: false };
+    expect(rateCardBody(f, now)).toContain('too small to store');
+  });
+
+  it('lets only the platform administrator start a card in the past', () => {
+    const now = new Date('2026-11-28T10:00:00Z');
+    const f: RateForm = { effectiveFrom: isoToLocal('2026-11-01T00:00:00Z'), currency: 'CAD', vcpu: '1', ram: '1',
+      diskMonth: '1', vm: '0', notes: '', platformWide: true };
+    expect(rateCardBody(f, now)).toContain('never changes');
+    expect(typeof rateCardBody(f, now, true)).toBe('object');
+  });
+
+  it('starts a new card from the rates of the scope it is for, never another scope', () => {
+    const at = new Date('2026-11-28T10:00:00Z');
+    const card = (tenant: string | null, vcpu: string) => ({
+      id: `c-${tenant}`, tenant_id: tenant, effective_from: '2026-11-01T00:00:00Z', currency: tenant ? 'USD' : 'CAD',
+      per_vcpu_hour: vcpu, per_gb_ram_hour: '0.004500', per_gb_disk_hour: '0.0000273973', per_vm_hour: '0.000000',
+    } as RateCard);
+    const cards = [card(null, '0.018000'), card('t1', '0.012000')];
+    expect(prefill(cards, null, at)).toEqual({ currency: 'CAD', vcpu: '0.018', ram: '0.0045', diskMonth: '0.02', vm: '0' });
+    expect(prefill(cards, 't1', at).vcpu).toBe('0.012');
+    expect(prefill(cards, 't1', at).currency).toBe('USD');
+    expect(prefill(cards, 't9', at)).toEqual({ currency: 'CAD', vcpu: '0', ram: '0', diskMonth: '0', vm: '0' });
+  });
+
+  it("formats a range group in its intervals' currency, and says when the size is not known", () => {
+    const [g] = rangeGroups([iv({ currency: 'USD', size_unknown: true, vcpu: 0, ram_gb: 0, disk_gb: 0, vms: 0 })]);
+    expect(g.currency).toBe('USD');
+    expect(g.sizeUnknown).toBeTrue();
+    expect(g.size).toBe('Size not known');
+    expect(rangeGroups([iv({ source: 'lab', class_id: 'k1', range_name: null })])[0].title).toBe('Class lab');
+    expect(rangeGroups([iv({ source: 'lab', class_id: null, range_name: null })])[0].title).toBe('Self-serve lab');
   });
 
   it('finds the card in force for a scope', () => {

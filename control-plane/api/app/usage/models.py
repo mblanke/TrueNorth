@@ -15,6 +15,7 @@ from ..db import Base
 from ..models import GUID, TimestampMixin
 
 RATE = Numeric(14, 6)
+DISK_RATE = Numeric(18, 10)  # per GB-hour from a per GB-month figure: /730 needs the places
 
 
 class RateCard(TimestampMixin, Base):
@@ -22,7 +23,8 @@ class RateCard(TimestampMixin, Base):
 
     ``tenant_id`` None: the platform default, used by every tenant with no card of its own
     in force. A price change is a new row with a later ``effective_from``, never an edit of
-    an old one, so history keeps the price it was run at. All rates are per hour.
+    an old one, so history keeps the price it was run at. Only the platform administrator
+    can add a card that starts in the past. All rates are per hour.
     """
 
     __tablename__ = "rate_cards"
@@ -34,7 +36,7 @@ class RateCard(TimestampMixin, Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="CAD")
     per_vcpu_hour: Mapped[Decimal] = mapped_column(RATE, nullable=False, default=0)
     per_gb_ram_hour: Mapped[Decimal] = mapped_column(RATE, nullable=False, default=0)
-    per_gb_disk_hour: Mapped[Decimal] = mapped_column(RATE, nullable=False, default=0)
+    per_gb_disk_hour: Mapped[Decimal] = mapped_column(DISK_RATE, nullable=False, default=0)
     per_vm_hour: Mapped[Decimal] = mapped_column(RATE, nullable=False, default=0)
     notes: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
     created_by: Mapped[uuid.UUID | None] = mapped_column(GUID(), ForeignKey("users.id"), nullable=True)

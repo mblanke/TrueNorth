@@ -56,12 +56,19 @@ export const SOURCE_LABELS: Record<string, string> = {
   lab: 'Self-serve lab', class_seat: 'Seat range', class_shared: 'Shared class range', unattributed: 'Range',
 };
 
+/** A lab started for a class session is that class's, not self-serve. */
+function sourceLabel(iv: UsageInterval): string {
+  return iv.source === 'lab' && iv.class_id ? 'Class lab' : SOURCE_LABELS[iv.source] ?? 'Range';
+}
+
 export interface Part { hours: number; cost: number }
 export interface RangeGroup {
   key: string;
   title: string;
   context: string;
   size: string;
+  sizeUnknown: boolean;
+  currency: string;
   start: string;
   end: string;
   open: boolean;
@@ -89,9 +96,12 @@ export function rangeGroups(intervals: UsageInterval[]): RangeGroup[] {
       { hours: 0, cost: 0 });
     const g: RangeGroup = {
       key,
-      title: `${SOURCE_LABELS[first.source] ?? 'Range'}${first.range_name ? ` · ${first.range_name}` : ''}`,
+      title: `${sourceLabel(first)}${first.range_name ? ` · ${first.range_name}` : ''}`,
       context: [first.course_name, first.class_name].filter(Boolean).join(' · '),
-      size: `${plural(first.vms, 'VM')}, ${first.vcpu} vCPU, ${round(first.ram_gb)} GB RAM, ${round(first.disk_gb).toLocaleString('en-CA')} GB disk`,
+      size: first.size_unknown ? 'Size not known'
+        : `${plural(first.vms, 'VM')}, ${first.vcpu} vCPU, ${round(first.ram_gb)} GB RAM, ${round(first.disk_gb).toLocaleString('en-CA')} GB disk`,
+      sizeUnknown: !!first.size_unknown,
+      currency: ivs.find(iv => iv.currency)?.currency ?? '',
       start: first.start,
       end: ivs[ivs.length - 1].end,
       open: ivs.some(iv => iv.open),
@@ -127,23 +137,44 @@ export interface RateForm {
   platformWide: boolean;
 }
 
-/** The API keeps 6 decimal places. */
+/** The API keeps 10 decimal places of the disk rate (6 of the others): per month / 730
+ *  needs them, or a common rate is stored over 1% low and a small one as 0. */
 export function toHourly(perMonth: number): string {
-  return (perMonth / HOURS_PER_MONTH).toFixed(6);
+  return (perMonth / HOURS_PER_MONTH).toFixed(10);
 }
 
-/** The request body for the form, or why it cannot be sent yet. */
-export function rateCardBody(f: RateForm, now = new Date()): RateCardIn | string {
+/** The disk rate per GB-month that a stored per GB-hour rate shows as. */
+export function toMonthly(perHour: string | number): string {
+  return String(+(Number(perHour) * HOURS_PER_MONTH).toFixed(6));
+}
+
+/** The rates a new card starts from: those of the card in force for the scope it is for
+ *  (a tenant id, or null for the platform default), never another scope's. */
+export function prefill(cards: RateCard[], scope: string | null, at = new Date()): Pick<RateForm, 'currency' | 'vcpu' | 'ram' | 'diskMonth' | 'vm'> {
+  const base = inForce(cards, scope, at);
+  return {
+    currency: base?.currency ?? 'CAD',
+    vcpu: base ? String(+base.per_vcpu_hour) : '0',
+    ram: base ? String(+base.per_gb_ram_hour) : '0',
+    diskMonth: base ? toMonthly(base.per_gb_disk_hour) : '0',
+    vm: base ? String(+base.per_vm_hour) : '0',
+  };
+}
+
+/** The request body for the form, or why it cannot be sent yet. `allowPast`: the platform
+ *  administrator, who alone may add a card that starts in the past (the API enforces it). */
+export function rateCardBody(f: RateForm, now = new Date(), allowPast = false): RateCardIn | string {
   if (!f.effectiveFrom) return 'Set when the card takes over.';
   const from = new Date(f.effectiveFrom);
   if (Number.isNaN(from.getTime())) return 'Set when the card takes over.';
-  if (from.getTime() < now.getTime() - 60_000) return 'A card starts now or later: cost already reported never changes.';
+  if (!allowPast && from.getTime() < now.getTime() - 60_000) return 'A card starts now or later: cost already reported never changes.';
   const nums = { vcpu: f.vcpu, ram: f.ram, diskMonth: f.diskMonth, vm: f.vm };
   for (const [k, v] of Object.entries(nums)) {
     const n = Number(v);
     if (v.trim() === '' || !Number.isFinite(n) || n < 0) return `Give a rate of 0 or more (${k}).`;
   }
   if (!/^[A-Z]{3}$/.test(f.currency)) return 'The currency is a 3-letter code, e.g. CAD.';
+  if (Number(f.diskMonth) > 0 && Number(toHourly(Number(f.diskMonth))) === 0) return 'That disk rate is too small to store: it would be saved as 0.';
   return {
     effective_from: from.toISOString(),
     currency: f.currency,
