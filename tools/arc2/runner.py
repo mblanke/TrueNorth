@@ -100,6 +100,10 @@ ALLOWED_TOOLS = [
     "Read", "Glob", "Grep", "Task", "TodoWrite",
     "Bash(.venv/bin/python:*)",
     "Bash(PYTHONPATH=tools .venv/bin/python:*)",
+    # The venv's own python under its usual names (job_env puts .venv/bin first on PATH):
+    # a local model writes `python -c ...` whatever it is told, and gives up when refused.
+    "Bash(python:*)", "Bash(python3:*)",
+    "Bash(PYTHONPATH=tools python:*)", "Bash(PYTHONPATH=tools python3:*)",
     "Bash(git status:*)", "Bash(git rev-parse:*)", "Bash(git diff:*)", "Bash(git log:*)",
     "Bash(mkdir:*)", "Bash(ls:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(cat:*)", "Bash(wc:*)",
     "Bash(echo:*)", "Bash(printf:*)", "Bash(grep:*)", "Bash(sort:*)", "Bash(diff:*)", "Bash(stat:*)",
@@ -114,7 +118,7 @@ RUNNER_GUIDANCE = (
     "Run shell commands one at a time: no variable assignments (RUN=..., PY=...), no $VARIABLES, "
     "no command substitution. Write $RUN as the absolute run directory and $ARC as "
     "`.venv/bin/python -m arc2.check` (PYTHONPATH=tools is already set). "
-    "Chaining with ; && | is fine only between allowed commands: python via .venv/bin/python, "
+    "Chaining with ; && | is fine only between allowed commands: python (.venv/bin/python; plain python and python3 are the same venv), "
     "git status/rev-parse/diff/log, ls, cat, head, tail, wc, grep, sort, diff, stat, echo, printf, test, mkdir. "
     "File edits are allowed only in this run's directory, build/arc2/<slug>/; build/arc2/ itself, "
     "other runs and build/arc2/_* are read-only or out of reach. For a new run the runner has "
@@ -550,6 +554,9 @@ def job_env(home: Path) -> dict:
                CLAUDE_CODE_TMPDIR=str(home / "tmp"),
                XDG_CONFIG_HOME=str(home / ".config"), XDG_CACHE_HOME=str(home / ".cache"),
                PYTHONPATH="tools", PYTHONDONTWRITEBYTECODE="1")
+    # `python` and `python3` are the repository's venv, never a system python without its packages.
+    venv = REPO_ROOT / ".venv"
+    env.update(PATH=os.pathsep.join(filter(None, (str(venv / "bin"), env.get("PATH")))), VIRTUAL_ENV=str(venv))
     return env
 
 

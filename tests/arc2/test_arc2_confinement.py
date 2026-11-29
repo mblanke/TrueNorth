@@ -376,6 +376,9 @@ def test_the_job_environment_is_an_allow_list(tmp_path, monkeypatch):
     # Claude Code's own scratch (its Bash cwd files) stays in the job's home, which the
     # sandbox lets it write; its default under /private/tmp/claude-<uid> is refused.
     assert env["CLAUDE_CODE_TMPDIR"] == env["TMPDIR"] == str(tmp_path / "home" / "tmp")
+    # Plain `python` in a job is the repository's venv, not a system python without its packages.
+    assert env["PATH"].split(os.pathsep)[0] == str(runner.REPO_ROOT / ".venv" / "bin")
+    assert env["VIRTUAL_ENV"] == str(runner.REPO_ROOT / ".venv")
 
 
 def test_the_engine_ignores_user_settings_and_may_edit_only_its_own_run():
