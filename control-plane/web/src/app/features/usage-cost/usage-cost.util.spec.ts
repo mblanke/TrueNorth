@@ -1,8 +1,9 @@
 // Author: Marc-Andre Blanke
 // Created: 2026-11-28T07:00:00Z
-import type { RateCard, UsageInterval } from '@core/services/usage-api.service';
+import type { RateCard, RateCardIn, UsageInterval } from '@core/services/usage-api.service';
 import {
-  RateForm, inForce, isBucket, isoToLocal, period, prefill, rangeGroups, rateCardBody, suggestRates, toHourly, toMonthly,
+  RateForm, diskPerMonth, inForce, isBucket, isoToLocal, nextScheduled, period, prefill, rangeGroups, rateCardBody, suggestRates,
+  toHourly, toMonthly,
 } from './usage-cost.util';
 
 const FIG = {
@@ -119,6 +120,41 @@ describe('usage cost helpers', () => {
     const first = c('first', '2026-11-19T10:00:00Z'), back = c('back', '2026-11-19T11:00:00Z', true);
     expect(inForce([first, back], 't1', at)!.id).toBe('back');
     expect(inForce([back, first], 't1', at)!.id).toBe('back');
+  });
+
+  it('shows the disk rate as the form would, and never 0 for a rate that is not 0', () => {
+    expect(diskPerMonth('0.0001369863')).toBe('0.1'); // 0.10 a GB-month
+    expect(diskPerMonth('0.0000005479')).toBe(toMonthly('0.0000005479')); // 0.0004 a GB-month: was 0.000
+    expect(Number(diskPerMonth('0.0000005479'))).toBeGreaterThan(0);
+    expect(diskPerMonth('0.0000000001')).toBe('under 0.000001');
+    expect(diskPerMonth('0.0000000000')).toBe('0');
+  });
+
+  it('finds the scheduled card that would take effect next, unless a later card cancels it', () => {
+    const now = new Date('2026-11-28T10:00:00Z');
+    const c = (id: string, from: string, created: string, use_default = false) => ({
+      id, tenant_id: 't1', effective_from: from, created_at: created, use_default,
+    } as RateCard);
+    const soon = c('soon', '2026-12-01T00:00:30Z', '2026-11-20T00:00:00Z');
+    const later = c('later', '2027-01-01T00:00:00Z', '2026-11-21T00:00:00Z');
+    expect(nextScheduled([later, soon], 't1', now)!.id).toBe('soon');
+    expect(nextScheduled([soon], 't2', now)).toBeNull();
+    const back = c('back', soon.effective_from, '2026-11-22T00:00:00Z', true);
+    expect(nextScheduled([soon, back], 't1', now)).toBeNull(); // cancelled at its own instant
+    expect(nextScheduled([soon, back, later], 't1', now)!.id).toBe('later');
+    expect(nextScheduled([c('old', '2026-11-01T00:00:00Z', '2026-10-01T00:00:00Z')], 't1', now)).toBeNull();
+  });
+
+  it('sends the exact instant the form was opened for, until the date is changed', () => {
+    const exactFrom = '2026-12-01T00:00:30.250Z';
+    const f: RateForm = {
+      effectiveFrom: isoToLocal(exactFrom), exactFrom, currency: 'CAD', vcpu: '0', ram: '0', diskMonth: '0', vm: '0',
+      notes: '', platformWide: false, tenantId: 't1', useDefault: true,
+    };
+    const now = new Date('2026-11-28T10:00:00Z');
+    expect((rateCardBody(f, now) as RateCardIn).effective_from).toBe(exactFrom);
+    const moved = { ...f, effectiveFrom: '2026-12-02T09:00' };
+    expect((rateCardBody(moved, now) as RateCardIn).effective_from).toBe(new Date('2026-12-02T09:00').toISOString());
   });
 
   it('names the organisation a card is for, and builds a return to the default with no rates', () => {

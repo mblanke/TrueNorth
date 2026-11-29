@@ -9,7 +9,8 @@ import { RateCard, UsageApiService } from '@core/services/usage-api.service';
 import type { Tenant } from '@core/models';
 import { apiError } from '../ranges/range-capabilities';
 import {
-  HOURS_PER_MONTH, Helper, RateForm, inForce, isoToLocal, money, prefill, rate, rateCardBody, suggestRates,
+  HOURS_PER_MONTH, Helper, RateForm, diskPerMonth, inForce, isoToLocal, money, nextScheduled, prefill, rate,
+  rateCardBody, suggestRates,
 } from './usage-cost.util';
 
 interface Scope { id: string | null; name: string; cards: RateCard[]; current: RateCard | null }
@@ -46,7 +47,7 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
                 <div>
                   <strong>From {{ c.effective_from | date:'d MMM y, HH:mm' }}</strong>
                   @if (c.id === s.current?.id) { <span class="chip ok">in force</span> }
-                  @else if (isFuture(c)) { <span class="chip neutral">scheduled</span> }
+                  @else if (isFuture(c)) { <span class="chip neutral">{{ takesOver(c) ? 'scheduled' : 'cancelled' }}</span> }
                   @if (c.notes) { <p class="small muted">{{ c.notes }}</p> }
                 </div>
                 @if (c.use_default) {
@@ -54,7 +55,7 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
                 } @else {
                   <div class="rates small">
                     {{ c.currency }} · vCPU {{ rate(c.per_vcpu_hour) }}/h · RAM {{ rate(c.per_gb_ram_hour) }}/GB-h<br>
-                    disk {{ rate(+c.per_gb_disk_hour * perMonth, 3) }}/GB-month · VM {{ rate(c.per_vm_hour) }}/h
+                    disk {{ diskPerMonth(c.per_gb_disk_hour) }}/GB-month · VM {{ rate(c.per_vm_hour) }}/h
                   </div>
                 }
               </div>
@@ -70,7 +71,8 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
           <div class="head"><h2>{{ f.useDefault ? 'Return to the platform default' : 'New rate card' }}</h2><button type="button" class="link" (click)="form.set(null)">Close</button></div>
           @if (f.useDefault) {
             <p class="small muted">From this date {{ nameOf(f.tenantId ?? null) }} pays the platform default again.
-              Its earlier cards stay as they are, and so does the cost already reported.</p>
+              Its earlier cards stay as they are, and so does the cost already reported.
+              @if (f.exactFrom) { This is the start of its scheduled card: keep the date and that card never takes effect. }</p>
           } @else if (platform()) {
             <label class="field"><span>Applies to</span>
               <select class="input" [ngModel]="f.platformWide ? '' : f.tenantId ?? ''" (ngModelChange)="setScope($event)">
@@ -176,6 +178,7 @@ export class RateCardsComponent implements OnInit {
 
   readonly money = money;
   readonly rate = rate;
+  readonly diskPerMonth = diskPerMonth;
   readonly perMonth = HOURS_PER_MONTH;
   readonly tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   readonly cards = signal<RateCard[]>([]);
@@ -215,9 +218,17 @@ export class RateCardsComponent implements OnInit {
     return this.tenants().find(t => t.id === id)?.name ?? (id === this.ownTenant() ? 'Your organisation' : 'Another organisation');
   }
 
-  /** A card of its own is in force: it can be ended, by its own admin or the platform's. */
+  /** A card of its own is in force, or is scheduled with none in force: it can be ended, by
+   *  its own admin or the platform's. */
   canRetire(s: Scope): boolean {
-    return !!s.id && !!s.current && !s.current.use_default && this.canAdd() && (this.platform() || s.id === this.ownTenant());
+    const own = !!s.current && !s.current.use_default;
+    return !!s.id && (own || !!nextScheduled(s.cards, s.id)) && this.canAdd() && (this.platform() || s.id === this.ownTenant());
+  }
+
+  /** A card that starts later is the one that will be in force at its own start: not
+   *  replaced by a card added after it for the same instant. */
+  takesOver(c: RateCard): boolean {
+    return inForce(this.cards(), c.tenant_id ?? null, new Date(c.effective_from))?.id === c.id;
   }
 
   /** The platform default first, then each organisation that has a card (or is the caller's). */
@@ -266,14 +277,20 @@ export class RateCardsComponent implements OnInit {
     if (f) this.form.set({ ...f, platformWide: id === '', tenantId: id || null, ...prefill(this.cards(), id || null) });
   }
 
-  /** End an organisation's own price: from the date on it pays the platform default again. */
+  /** End an organisation's own price: from the date on it pays the platform default again.
+   *  With a card in force that is tomorrow. With only a scheduled one it is that card's own
+   *  start, to the instant, so its price never takes effect. */
   retire(s: Scope): void {
+    const own = !!s.current && !s.current.use_default;
+    const scheduled = own || !s.id ? null : nextScheduled(s.cards, s.id);
     const start = new Date();
     start.setDate(start.getDate() + 1);
     start.setHours(0, 0, 0, 0);
+    const from = scheduled?.effective_from ?? start.toISOString();
     this.formError.set(null);
     this.form.set({
-      effectiveFrom: isoToLocal(start.toISOString()), notes: '', platformWide: false, tenantId: s.id, useDefault: true,
+      effectiveFrom: isoToLocal(from), ...(scheduled ? { exactFrom: from } : {}),
+      notes: '', platformWide: false, tenantId: s.id, useDefault: true,
       currency: s.current?.currency ?? 'CAD', vcpu: '0', ram: '0', diskMonth: '0', vm: '0',
     });
   }

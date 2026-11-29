@@ -1207,3 +1207,35 @@ def test_one_students_derivation_reads_only_their_own_labs_and_classes(world, mo
     d.derive(db, {w["a"]}, T0 - H, T0 + 9 * H, now=T0 + 9 * H, user_id=bob.id)
     assert [iv.source_id for iv in seen["lab_intervals"]] == [theirs.id]
     assert seen["class_intervals"] == [] and "other_range_intervals" not in seen
+
+
+# ── #560: an inactive tenant ────────────────────────────────────────────────
+def test_an_inactive_tenant_only_gets_a_card_that_starts_in_the_past(client, priced, clock):
+    w = priced
+    db = w["db"]
+    gone = real_tenant(db, "cost-gone")
+    gone.is_active = False
+    db.commit()
+    card = {"per_vcpu_hour": "0.5", "tenant_id": str(gone.id)}
+    with acting(real_user(db, UserRole.admin, w["a"])):  # the platform tenant here
+        for start in (clock + H, clock):  # later, and now: neither corrects history
+            resp = client.post("/usage/rate-cards", json={**card, "effective_from": start.isoformat()})
+            assert resp.status_code == 409 and "inactive" in resp.json()["detail"], start
+            back = {**card, "use_default": True, "effective_from": start.isoformat()}
+            assert client.post("/usage/rate-cards", json=back).status_code == 409
+        assert db.query(RateCard).filter(RateCard.tenant_id == gone.id).count() == 0
+        resp = client.post("/usage/rate-cards", json={**card, "effective_from": (clock - H).isoformat()})
+        assert resp.status_code == 201 and resp.json()["tenant_id"] == str(gone.id)
+        # an active tenant is priced from any date, as before
+        live = {**card, "tenant_id": str(w["b"]), "effective_from": (clock + H).isoformat()}
+        assert client.post("/usage/rate-cards", json=live).status_code == 201
+    # its own admin cannot back-date, so an inactive tenant's admin can add nothing
+    with acting(real_user(db, UserRole.admin, gone.id)):
+        own = {"per_vcpu_hour": "0.5"}
+        assert client.post("/usage/rate-cards", json={**own, "effective_from": (clock + H).isoformat()}).status_code == 409
+        assert client.post("/usage/rate-cards", json={**own, "effective_from": (clock - H).isoformat()}).status_code == 403
+    # and a tenant admin naming it learns nothing: 403 as for any other tenant, before any lookup
+    with acting(real_user(db, UserRole.admin, w["b"])):
+        resp = client.post("/usage/rate-cards", json={**card, "effective_from": (clock + H).isoformat()})
+        assert resp.status_code == 403 and "another tenant" in resp.json()["detail"]
+
