@@ -363,3 +363,21 @@
   derivation; the report still derives the whole scope for one Student's drill-down.
 - Not checked: a running app, Postgres outside CI. Kanzo was unreachable; the board is not updated.
 - Next: the owner's word on the PR.
+
+## 2026-11-28 — #557 merged; the rest of #554 (Mac, from home)
+
+- Merged on the owner's word: #557 (usage review fixes). Main CI green at 31f8b912. It
+  adds migration `a9c1e3f5b7d8`, so the next release candidate is not a plain image bump.
+- Branch `fix/usage-554-rest`: what #557 left open in #554, on the owner's "fix the rest".
+  - A rate card can be retired: a later card marked `use_default` returns the tenant to the
+    platform default from its date (migration `b1d3f5a7c9e0`, one boolean column). Nothing
+    is edited or deleted. The page has "Return to the platform default".
+  - The platform administrator can add a card for any tenant (`tenant_id`), so another
+    tenant's history can be corrected. A tenant admin naming another tenant gets 403.
+  - Labs that ended before the period are no longer loaded, and one Student's drill-down
+    reads their own labs and classes instead of the whole scope.
+  - Traced for #554: every path that links a roll-call entry to a user requires the user's
+    tenant to be the class's (`forfeit.counting_account`, `forfeit.sign_in`, the roll-call
+    admission in `onboarding.py`).
+- Not checked: a running app, Postgres outside CI. Kanzo was unreachable; the board is not updated.
+- Next: the owner's word on the PR.

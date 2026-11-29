@@ -261,10 +261,58 @@ describe('RateCardsComponent', () => {
     component.open();
     expect(component.form()!.platformWide).toBeTrue();
     expect(component.form()!.vcpu).toBe('0.018');
-    component.setScope(false);
+    component.setScope('t1');
     expect(component.form()!.vcpu).toBe('0.012');
-    component.setScope(true);
+    expect(component.form()!.platformWide).toBeFalse();
+    component.setScope('');
     expect(component.form()!.vcpu).toBe('0.018');
+  });
+
+  it('lets the platform administrator price another organisation', async () => {
+    await setup(true);
+    fixture.componentRef.setInput('tenants', [{ id: 't1', name: 'Kingston campus' }, { id: 't2', name: 'Borden campus' }]);
+    component.open();
+    fixture.detectChanges();
+    const options = [...el.querySelectorAll('aside select option')].map(o => o.textContent!.trim());
+    expect(options.length).toBe(3);
+    expect(options.slice(1)).toEqual(['Kingston campus', 'Borden campus']);
+    component.setScope('t2');
+    component.form.set({ ...component.form()!, effectiveFrom: '2099-02-01T00:00' });
+    component.save();
+    expect(usage.createRateCard).toHaveBeenCalledWith(jasmine.objectContaining({ platform_wide: false, tenant_id: 't2' }));
+  });
+
+  it("ends an organisation's own card: it returns to the platform default from a date", async () => {
+    await setup(false);
+    const buttons = () => [...el.querySelectorAll('section.panel:not(.hero) .head .link')] as HTMLButtonElement[];
+    expect(buttons().length).toBe(1); // their own organisation only; never the platform default
+    buttons()[0].click();
+    fixture.detectChanges();
+    const aside = el.querySelector('aside')!;
+    expect(aside.textContent).toContain('Kingston campus pays the platform default again');
+    expect(aside.querySelector('.two')).toBeNull(); // no rates to enter
+    component.save();
+    expect(usage.createRateCard).toHaveBeenCalledWith(jasmine.objectContaining({ use_default: true, tenant_id: 't1', platform_wide: false }));
+  });
+
+  it('shows a return to the default as such, and offers no second one', async () => {
+    await setup(false);
+    usage.rateCards.and.returnValue(of([
+      CARD('now', null, '2026-11-15T00:00:00Z'), CARD('own', 't1', '2026-11-01T00:00:00Z'),
+      { ...CARD('back', 't1', '2026-11-20T00:00:00Z'), use_default: true },
+    ]));
+    component.load();
+    fixture.detectChanges();
+    const mine = [...el.querySelectorAll('section.panel:not(.hero)')][1];
+    expect(mine.querySelector('.chip.ok')!.closest('.row')!.textContent).toContain('Pays the platform default from here');
+    expect(mine.querySelector('.head .link')).toBeNull();
+    component.open();
+    expect(component.form()!.vcpu).toBe('0.018'); // what it pays today: the default
+  });
+
+  it('hides the return to the default without usage:admin', async () => {
+    await setup(false, ['usage:read']);
+    expect(el.querySelector('section.panel:not(.hero) .head .link')).toBeNull();
   });
 
   it('fills the rates from the helper', async () => {

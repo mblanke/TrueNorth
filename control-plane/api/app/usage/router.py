@@ -9,7 +9,8 @@ GET  /usage/cost                               usage:read
 GET  /usage/cost.csv                           usage:read
 GET  /usage/cost/students/{user_id}            usage:read
 GET  /usage/rate-cards                         usage:read
-POST /usage/rate-cards                         usage:admin (+ platform admin: platform-wide)
+POST /usage/rate-cards                         usage:admin (+ platform admin: platform-wide,
+                                               another tenant's, a start in the past)
 =============================================  ====================================
 
 Only admins hold these: Instructors, Observers and Students never see what a Student costs.
@@ -17,7 +18,9 @@ A tenant admin sees their own tenant. A platform administrator sees every tenant
 with ``tenant_id``. A rate card is never edited: a new price is a new card from a later
 ``effective_from``, so a report of a past month keeps the price it was run at. Only the
 platform administrator can add a card that starts in the past (to price history on a new
-install, or to correct it); a tenant admin's card starts now or later.
+install, or to correct it); a tenant admin's card starts now or later. The platform
+administrator can also add a card for another tenant. A card is retired by a later one with
+``use_default``: from then on the tenant pays the platform default again.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ from sqlalchemy.orm import Session
 from ..auth import CurrentUser
 from ..classes.models import Class
 from ..db import get_db
-from ..models import AuditLog, Course, Range, User
+from ..models import AuditLog, Course, Range, Tenant, User
 from ..rbac import Permission, is_platform_admin, require_permission
 from ..tenancy import tenant_uuid
 from . import report
@@ -220,19 +223,28 @@ def create_rate_card(body: RateCardIn, db: Session = Depends(get_db), user: Curr
     platform = is_platform_admin(user, db)
     if body.platform_wide and not platform:
         raise HTTPException(403, "Only a platform administrator can set the platform default rate card")
+    own = tenant_uuid(user)
+    if body.tenant_id is not None and body.tenant_id != own and not platform:
+        raise HTTPException(403, "Only a platform administrator can add a rate card for another tenant")
     if not platform and body.effective_from < _now() - PAST_SKEW:
         raise HTTPException(403, "Only a platform administrator can add a rate card that starts in the past")
-    tenant = None if body.platform_wide else tenant_uuid(user)
+    tenant = None if body.platform_wide else (body.tenant_id or own)
+    # tenant-safe: the platform administrator, checked above, naming the tenant to price.
+    other = tenant is not None and tenant != own
+    if other and db.query(Tenant.id).filter(Tenant.id == tenant).scalar() is None:
+        raise HTTPException(404, "Tenant not found")
+    zero = body.use_default  # a return to the default carries no rates of its own
     card = RateCard(
         id=uuid.uuid4(),
         tenant_id=tenant,
         effective_from=body.effective_from,
         currency=body.currency,
-        per_vcpu_hour=body.per_vcpu_hour,
-        per_gb_ram_hour=body.per_gb_ram_hour,
-        per_gb_disk_hour=body.per_gb_disk_hour,
-        per_vm_hour=body.per_vm_hour,
+        per_vcpu_hour=0 if zero else body.per_vcpu_hour,
+        per_gb_ram_hour=0 if zero else body.per_gb_ram_hour,
+        per_gb_disk_hour=0 if zero else body.per_gb_disk_hour,
+        per_vm_hour=0 if zero else body.per_vm_hour,
         notes=body.notes,
+        use_default=body.use_default,
         created_by=_user_uuid(user),
     )
     db.add(card)
@@ -240,14 +252,20 @@ def create_rate_card(body: RateCardIn, db: Session = Depends(get_db), user: Curr
     db.add(
         AuditLog(
             user_id=_user_uuid(user),
-            tenant_id=tenant_uuid(user),
+            # Filed under the tenant it prices, so that tenant's admins see who changed it.
+            tenant_id=tenant or own,
             action="create",
             resource_type="rate_card",
             resource_id=str(card.id),
             detail=(
-                f"{'platform default' if tenant is None else 'tenant'} from {body.effective_from.isoformat()} "
-                f"{body.currency}: vcpu {body.per_vcpu_hour}/h, ram {body.per_gb_ram_hour}/GB-h, "
-                f"disk {body.per_gb_disk_hour}/GB-h, vm {body.per_vm_hour}/h"
+                f"{'platform default' if tenant is None else f'tenant {tenant}'} "
+                f"from {body.effective_from.isoformat()} "
+                + (
+                    "returns to the platform default"
+                    if body.use_default
+                    else f"{body.currency}: vcpu {body.per_vcpu_hour}/h, ram {body.per_gb_ram_hour}/GB-h, "
+                    f"disk {body.per_gb_disk_hour}/GB-h, vm {body.per_vm_hour}/h"
+                )
             )[:2000],
         )
     )

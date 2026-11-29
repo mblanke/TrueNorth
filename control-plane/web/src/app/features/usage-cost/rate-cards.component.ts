@@ -38,7 +38,9 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
         @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
         @for (s of scopes(); track s.id) {
           <section class="panel">
-            <h2>{{ s.name }}</h2>
+            <div class="head"><h2>{{ s.name }}</h2>
+              @if (canRetire(s)) { <button type="button" class="link" (click)="retire(s)" [disabled]="!!form()">Return to the platform default</button> }
+            </div>
             @for (c of s.cards; track c.id) {
               <div class="row">
                 <div>
@@ -47,10 +49,14 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
                   @else if (isFuture(c)) { <span class="chip neutral">scheduled</span> }
                   @if (c.notes) { <p class="small muted">{{ c.notes }}</p> }
                 </div>
-                <div class="rates small">
-                  {{ c.currency }} · vCPU {{ rate(c.per_vcpu_hour) }}/h · RAM {{ rate(c.per_gb_ram_hour) }}/GB-h<br>
-                  disk {{ rate(+c.per_gb_disk_hour * perMonth, 3) }}/GB-month · VM {{ rate(c.per_vm_hour) }}/h
-                </div>
+                @if (c.use_default) {
+                  <div class="rates small">Pays the platform default from here</div>
+                } @else {
+                  <div class="rates small">
+                    {{ c.currency }} · vCPU {{ rate(c.per_vcpu_hour) }}/h · RAM {{ rate(c.per_gb_ram_hour) }}/GB-h<br>
+                    disk {{ rate(+c.per_gb_disk_hour * perMonth, 3) }}/GB-month · VM {{ rate(c.per_vm_hour) }}/h
+                  </div>
+                }
               </div>
             } @empty {
               <p class="small muted">{{ s.id ? 'No card of its own: it pays the platform default.' : 'No platform default yet: time with no card is counted, not priced.' }}</p>
@@ -61,12 +67,15 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
 
       @if (form(); as f) {
         <aside class="panel">
-          <div class="head"><h2>New rate card</h2><button type="button" class="link" (click)="form.set(null)">Close</button></div>
-          @if (platform()) {
+          <div class="head"><h2>{{ f.useDefault ? 'Return to the platform default' : 'New rate card' }}</h2><button type="button" class="link" (click)="form.set(null)">Close</button></div>
+          @if (f.useDefault) {
+            <p class="small muted">From this date {{ nameOf(f.tenantId ?? null) }} pays the platform default again.
+              Its earlier cards stay as they are, and so does the cost already reported.</p>
+          } @else if (platform()) {
             <label class="field"><span>Applies to</span>
-              <select class="input" [ngModel]="f.platformWide" (ngModelChange)="setScope($event)">
-                <option [ngValue]="true">Platform default (every organisation without its own card)</option>
-                <option [ngValue]="false">{{ ownName() }}</option>
+              <select class="input" [ngModel]="f.platformWide ? '' : f.tenantId ?? ''" (ngModelChange)="setScope($event)">
+                <option value="">Platform default (every organisation without its own card)</option>
+                @for (t of targets(); track t.id) { <option [value]="t.id">{{ t.name }}</option> }
               </select></label>
           } @else {
             <p class="small muted">Applies to {{ ownName() }}. Only the platform administrator sets the platform default.</p>
@@ -76,6 +85,7 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
             <small>Your time zone ({{ tz }}).
               @if (platform()) { A date in the past reprices cost already reported from that date on. }
               @else { Now or later: cost already reported never changes. }</small></label>
+          @if (!f.useDefault) {
           <div class="two">
             <label class="field"><span>per vCPU-hour</span><input class="input" inputmode="decimal" [(ngModel)]="f.vcpu"></label>
             <label class="field"><span>per GB-RAM-hour</span><input class="input" inputmode="decimal" [(ngModel)]="f.ram"></label>
@@ -108,10 +118,11 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
               <button type="button" class="link" (click)="useSuggested()">Use these rates</button>
             } @else { <p class="small muted">Fill in every capacity and the years to see rates.</p> }
           </details>
+          }
 
           @if (formError()) { <p class="error" role="alert">{{ formError() }}</p> }
           <div class="actions">
-            <button type="button" class="action primary" (click)="save()" [disabled]="busy()">{{ busy() ? 'Saving…' : 'Save rate card' }}</button>
+            <button type="button" class="action primary" (click)="save()" [disabled]="busy()">{{ busy() ? 'Saving…' : f.useDefault ? 'Return to the default' : 'Save rate card' }}</button>
             <span class="small muted">Recorded in the audit log.</span>
           </div>
         </aside>
@@ -191,6 +202,24 @@ export class RateCardsComponent implements OnInit {
     return this.tenants().find(t => t.id === own)?.name ?? 'Your organisation';
   });
 
+  /** Who a platform administrator can price: every organisation, their own first. */
+  readonly targets = computed(() => {
+    const own = this.ownTenant();
+    const all = this.tenants().map(t => ({ id: t.id, name: t.name }));
+    if (own && !all.some(t => t.id === own)) all.unshift({ id: own, name: 'Your organisation' });
+    return all.sort((a, b) => Number(b.id === own) - Number(a.id === own));
+  });
+
+  nameOf(id: string | null): string {
+    if (!id) return this.ownName();
+    return this.tenants().find(t => t.id === id)?.name ?? (id === this.ownTenant() ? 'Your organisation' : 'Another organisation');
+  }
+
+  /** A card of its own is in force: it can be ended, by its own admin or the platform's. */
+  canRetire(s: Scope): boolean {
+    return !!s.id && !!s.current && !s.current.use_default && this.canAdd() && (this.platform() || s.id === this.ownTenant());
+  }
+
   /** The platform default first, then each organisation that has a card (or is the caller's). */
   readonly scopes = computed<Scope[]>(() => {
     const cards = [...this.cards()].sort((a, b) => b.effective_from.localeCompare(a.effective_from));
@@ -223,23 +252,30 @@ export class RateCardsComponent implements OnInit {
     start.setDate(start.getDate() + 1);
     start.setHours(0, 0, 0, 0);
     const platformWide = this.platform();
+    const tenantId = platformWide ? null : this.ownTenant();
     this.formError.set(null);
     this.form.set({
-      effectiveFrom: isoToLocal(start.toISOString()), notes: '', platformWide, ...this.startingRates(platformWide),
+      effectiveFrom: isoToLocal(start.toISOString()), notes: '', platformWide, tenantId, ...prefill(this.cards(), tenantId),
     });
   }
 
-  /** The rates of the card in force for the scope the new card is for. An organisation with
-   *  no card of its own starts from the platform default it pays today. */
-  private startingRates(platformWide: boolean) {
-    const cards = this.cards(), own = this.ownTenant();
-    return prefill(cards, !platformWide && inForce(cards, own) ? own : null);
+  /** Changing who the card is for ('' is the platform default) starts it again from what
+   *  that scope pays today. */
+  setScope(id: string): void {
+    const f = this.form();
+    if (f) this.form.set({ ...f, platformWide: id === '', tenantId: id || null, ...prefill(this.cards(), id || null) });
   }
 
-  /** Changing who the card is for starts it again from that scope's rates. */
-  setScope(platformWide: boolean): void {
-    const f = this.form();
-    if (f) this.form.set({ ...f, platformWide, ...this.startingRates(platformWide) });
+  /** End an organisation's own price: from the date on it pays the platform default again. */
+  retire(s: Scope): void {
+    const start = new Date();
+    start.setDate(start.getDate() + 1);
+    start.setHours(0, 0, 0, 0);
+    this.formError.set(null);
+    this.form.set({
+      effectiveFrom: isoToLocal(start.toISOString()), notes: '', platformWide: false, tenantId: s.id, useDefault: true,
+      currency: s.current?.currency ?? 'CAD', vcpu: '0', ram: '0', diskMonth: '0', vm: '0',
+    });
   }
 
   setHelper(key: keyof Helper, value: number | string): void {

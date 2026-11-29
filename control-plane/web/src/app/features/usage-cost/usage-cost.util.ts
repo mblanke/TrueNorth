@@ -135,6 +135,10 @@ export interface RateForm {
   vm: string;            // per running VM-hour
   notes: string;
   platformWide: boolean;
+  /** The organisation the card is for; unset: the caller's own. Another one: the platform administrator only. */
+  tenantId?: string | null;
+  /** No rates of its own: from the date on, the organisation pays the platform default again. */
+  useDefault?: boolean;
 }
 
 /** The API keeps 10 decimal places of the disk rate (6 of the others): per month / 730
@@ -148,10 +152,12 @@ export function toMonthly(perHour: string | number): string {
   return String(+(Number(perHour) * HOURS_PER_MONTH).toFixed(6));
 }
 
-/** The rates a new card starts from: those of the card in force for the scope it is for
- *  (a tenant id, or null for the platform default), never another scope's. */
+/** The rates a new card starts from: what the scope it is for (a tenant id, or null for the
+ *  platform default) pays today. That is its own card in force, or the platform default when
+ *  it has none or has returned to it; never another organisation's. */
 export function prefill(cards: RateCard[], scope: string | null, at = new Date()): Pick<RateForm, 'currency' | 'vcpu' | 'ram' | 'diskMonth' | 'vm'> {
-  const base = inForce(cards, scope, at);
+  const own = inForce(cards, scope, at);
+  const base = own && !own.use_default ? own : inForce(cards, null, at);
   return {
     currency: base?.currency ?? 'CAD',
     vcpu: base ? String(+base.per_vcpu_hour) : '0',
@@ -168,6 +174,15 @@ export function rateCardBody(f: RateForm, now = new Date(), allowPast = false): 
   const from = new Date(f.effectiveFrom);
   if (Number.isNaN(from.getTime())) return 'Set when the card takes over.';
   if (!allowPast && from.getTime() < now.getTime() - 60_000) return 'A card starts now or later: cost already reported never changes.';
+  const scope = { platform_wide: f.platformWide, tenant_id: f.platformWide ? null : f.tenantId ?? null };
+  if (f.useDefault) {
+    if (f.platformWide) return 'The platform default cannot return to itself.';
+    return {
+      effective_from: from.toISOString(), currency: /^[A-Z]{3}$/.test(f.currency) ? f.currency : 'CAD',
+      per_vcpu_hour: '0', per_gb_ram_hour: '0', per_gb_disk_hour: '0', per_vm_hour: '0',
+      notes: f.notes.trim(), use_default: true, ...scope,
+    };
+  }
   const nums = { vcpu: f.vcpu, ram: f.ram, diskMonth: f.diskMonth, vm: f.vm };
   for (const [k, v] of Object.entries(nums)) {
     const n = Number(v);
@@ -183,7 +198,8 @@ export function rateCardBody(f: RateForm, now = new Date(), allowPast = false): 
     per_gb_disk_hour: toHourly(Number(f.diskMonth)),
     per_vm_hour: Number(f.vm).toFixed(6),
     notes: f.notes.trim(),
-    platform_wide: f.platformWide,
+    use_default: false,
+    ...scope,
   };
 }
 
@@ -191,7 +207,8 @@ export function rateCardBody(f: RateForm, now = new Date(), allowPast = false): 
 export function inForce(cards: RateCard[], scope: string | null, at = new Date()): RateCard | null {
   return cards
     .filter(c => c.tenant_id === scope && Date.parse(c.effective_from) <= at.getTime())
-    .sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0] ?? null;
+    // Two cards from the same instant: the one added later wins, as the API prices it.
+    .sort((a, b) => b.effective_from.localeCompare(a.effective_from) || (b.created_at ?? '').localeCompare(a.created_at ?? ''))[0] ?? null;
 }
 
 export interface Helper {

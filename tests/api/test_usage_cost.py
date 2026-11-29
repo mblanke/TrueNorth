@@ -1023,3 +1023,187 @@ def test_a_student_with_no_row_but_with_history_is_still_readable(client, priced
     with acting(real_user(w["db"], UserRole.admin, w["b"])):
         resp = client.get(f"/usage/cost/students/{ghost}", params=_q())
     assert resp.status_code == 200 and len(resp.json()["intervals"]) == 1
+
+
+# ── the rest of #554: retiring a card, another tenant's card, lower bounds ───
+def test_a_return_to_the_default_ends_a_tenants_own_price_from_its_date():
+    t = uuid.uuid4()
+    back = Card(effective_from=T0 + 2 * H, currency="CAD", vcpu=0, ram_gb=0, disk_gb=0, vm=0, use_default=True)
+    book = RateBook.of({None: [_card(T0, vcpu=1.0)], t: [_card(T0, vcpu=5.0), back, _card(T0 + 3 * H, vcpu=7.0)]})
+    p = book.price(t, T0, T0 + 4 * H, vcpu=1, ram_gb=0, disk_gb=0, vms=0)
+    assert p.cost_vcpu == pytest.approx(2 * 5.0 + 1 * 1.0 + 1 * 7.0)
+    assert p.unpriced_hours == 0
+    # with no platform default to return to, that time is unpriced, not free
+    alone = RateBook.of({t: [_card(T0, vcpu=5.0), back]})
+    q = alone.price(t, T0, T0 + 4 * H, vcpu=1, ram_gb=0, disk_gb=0, vms=0)
+    assert q.cost_vcpu == pytest.approx(10.0) and q.unpriced_hours == pytest.approx(2)
+
+
+def test_a_tenant_admin_retires_their_card_and_pays_the_default_again(client, priced, clock):
+    w = priced
+    _usage_in_b(w)
+    w["db"].add(RateCard(id=uuid.uuid4(), tenant_id=w["b"], effective_from=T0 - H, per_vcpu_hour=Decimal("1")))
+    w["db"].commit()
+    with acting(real_user(w["db"], UserRole.admin, w["b"])):
+        dear = client.get("/usage/cost", params=_q()).json()["totals"]["cost_vcpu"]
+        back = {"effective_from": clock.isoformat(), "use_default": True, "per_vcpu_hour": "9"}
+        resp = client.post("/usage/rate-cards", json=back)
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["use_default"] is True and float(resp.json()["per_vcpu_hour"]) == 0
+        assert (
+            client.post("/usage/rate-cards", json={**back, "effective_from": (clock - 24 * H).isoformat()}).status_code
+            == 403
+        )
+        assert client.get("/usage/cost", params=_q()).json()["totals"]["cost_vcpu"] == dear  # the past keeps its price
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):
+        both = {**back, "platform_wide": True}
+        assert client.post("/usage/rate-cards", json=both).status_code == 422
+    log = w["db"].query(AuditLog).filter(AuditLog.resource_type == "rate_card").one()
+    assert "returns to the platform default" in log.detail and log.tenant_id == w["b"]
+
+
+def test_only_the_platform_admin_adds_a_card_for_another_tenant(client, priced, clock):
+    w = priced
+    card = {"effective_from": (clock - 24 * H).isoformat(), "per_vcpu_hour": "0.5", "tenant_id": str(w["b"])}
+    c = real_tenant(w["db"], "cost-c")
+    with acting(real_user(w["db"], UserRole.admin, c.id)):
+        resp = client.post("/usage/rate-cards", json={**card, "effective_from": (clock + H).isoformat()})
+        assert resp.status_code == 403 and "another tenant" in resp.json()["detail"]
+        # a tenant that does not exist answers the same: the route does not say which ids are real
+        nobody = {**card, "tenant_id": str(uuid.uuid4()), "effective_from": (clock + H).isoformat()}
+        again = client.post("/usage/rate-cards", json=nobody)
+        assert (again.status_code, again.json()) == (resp.status_code, resp.json())
+        own = {**card, "tenant_id": str(c.id), "effective_from": (clock + H).isoformat()}
+        assert client.post("/usage/rate-cards", json=own).json()["tenant_id"] == str(c.id)
+    assert w["db"].query(RateCard).filter(RateCard.tenant_id == w["b"]).count() == 0
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):  # the platform tenant here
+        resp = client.post("/usage/rate-cards", json=card)  # another tenant's, and in the past
+        assert resp.status_code == 201 and resp.json()["tenant_id"] == str(w["b"])
+        assert client.post("/usage/rate-cards", json={**card, "tenant_id": str(uuid.uuid4())}).status_code == 404
+        assert client.post("/usage/rate-cards", json={**card, "platform_wide": True}).status_code == 422
+    log = w["db"].query(AuditLog).filter(AuditLog.resource_type == "rate_card", AuditLog.tenant_id == w["b"]).one()
+    assert f"tenant {w['b']}" in log.detail
+
+
+def test_labs_that_ended_before_the_period_are_not_loaded(world):
+    """The loader's filter keeps exactly what its end rule would end after the start."""
+    from app.usage.derive import _Sizes, lab_intervals
+
+    w = world
+    db = w["db"]
+    late, end = T0 + 10 * H, T0 + 20 * H
+    gone = _lab(w, w["ann"], T0, T0 + 2 * H)  # destroyed before the period
+    held = _lab(w, w["ann"], T0, T0 + 2 * H)  # ended early, but torn down inside it
+    held.state_since = T0 + 12 * H
+    bare = _lab(w, w["ann"], T0, T0 + 12 * H)  # no state_since: the end falls back to ended_at
+    bare.state_since = None
+    early = _lab(w, w["ann"], T0, T0 + 2 * H)  # the same, ended before the period
+    early.state_since = None
+    live = _lab(w, w["ann"], T0, None, state="active")  # still holding machines
+    done = _lab(w, w["ann"], T0, T0 + 3 * H, state="not-a-state")  # neither terminal nor holding: ended_at
+    odd = _lab(w, w["ann"], T0, None, state="not-a-state")  # no end at all: runs to now
+    db.flush()
+
+    def loaded(start):
+        return {iv.source_id for iv in lab_intervals(db, {w["a"]}, start, end, end, _Sizes(db))}
+
+    assert loaded(late) == {held.id, live.id, odd.id, bare.id}
+    assert loaded(T0 + H) == {gone.id, held.id, live.id, done.id, odd.id, bare.id, early.id}
+    # nothing the filter drops would have reached the period
+    everything = lab_intervals(db, {w["a"]}, T0 - H, end, end, _Sizes(db))
+    assert {iv.source_id for iv in everything if iv.end > late} == loaded(late)
+
+
+def test_a_stored_return_to_the_default_is_priced_at_the_default(client, priced):
+    w = priced
+    _usage_in_b(w)  # tenant B: a lab T0..T0+2h (4 vCPU), a seat and a shared range T0..T0+3h
+    db = w["db"]
+    db.add(RateCard(id=uuid.uuid4(), tenant_id=w["b"], effective_from=T0 - H, per_vcpu_hour=Decimal("1")))
+    db.commit()
+    with acting(real_user(db, UserRole.admin, w["b"])):
+        own_price = client.get("/usage/cost", params=_q()).json()["totals"]
+        db.add(RateCard(id=uuid.uuid4(), tenant_id=w["b"], effective_from=T0 + H, use_default=True))
+        db.commit()
+        after = client.get("/usage/cost", params=_q()).json()["totals"]
+    hours = own_price["vcpu_hours"]
+    assert own_price["cost_vcpu"] == pytest.approx(hours * 1.0)
+    # the first hour at the tenant's 1.00, the rest at the platform default's 0.01: not at zero
+    first_hour = 4 + 6 + 6  # the lab's 4 vCPU, the seat's 6 and the shared range's 6
+    assert after["cost_vcpu"] == pytest.approx(first_hour * 1.0 + (hours - first_hour) * 0.01, abs=0.01)
+    assert after["cost_ram"] > 0 and after["unpriced_hours"] == 0
+
+
+def test_two_cards_from_the_same_instant_the_later_one_wins():
+    t = uuid.uuid4()
+    back = Card(effective_from=T0, currency="CAD", vcpu=0, ram_gb=0, disk_gb=0, vm=0, use_default=True)
+    book = RateBook.of({None: [_card(T0 - H, vcpu=1.0)], t: [_card(T0, vcpu=5.0), back]})
+    assert book.price(t, T0, T0 + H, vcpu=1, ram_gb=0, disk_gb=0, vms=0).cost_vcpu == pytest.approx(1.0)
+    book = RateBook.of({None: [_card(T0 - H, vcpu=1.0)], t: [back, _card(T0, vcpu=5.0)]})
+    assert book.price(t, T0, T0 + H, vcpu=1, ram_gb=0, disk_gb=0, vms=0).cost_vcpu == pytest.approx(5.0)
+
+
+def test_one_students_derivation_is_what_the_full_one_gives_them(world):
+    w = world
+    db = w["db"]
+    bob, cyd = _student(db, w["a"], "bob"), _student(db, w["a"], "cyd")
+    dee, eve = _student(db, w["a"], "dee"), _student(db, w["a"], "eve")
+    _lab(w, w["ann"], T0, T0 + 2 * H)
+    _lab(w, bob, T0 + H, T0 + 4 * H)
+    cls = _class(w)
+    ea, eb = _entry(w, cls, w["ann"], T0), _entry(w, cls, bob, T0 + H, removed=T0 + 3 * H)
+    _class_range(w, cls, "seat", T0, T0 + 5 * H, entry=ea)
+    _class_range(w, cls, "seat", T0, T0 + 5 * H, entry=eb)
+    _class_range(w, cls, "shared", T0, T0 + 6 * H)
+    other = _class(w)
+    _entry(w, other, cyd, T0)
+    _class_range(w, other, "shared", T0, T0 + 2 * H)
+    _range(db, w["a"], w["tpl"])  # nobody's
+    # the awkward entries: pending (never counts), forfeited part-way, no account yet, and a
+    # seat whose range was never built
+    _entry(w, cls, dee, T0, status="pending")
+    gone = _entry(w, cls, eve, T0, status="forfeited")
+    gone.forfeited_at = T0 + 2 * H
+    _class_range(w, cls, "seat", T0, T0 + 5 * H, entry=_entry(w, cls, None, T0))
+    unbuilt = _class_range(w, cls, "seat", T0, T0 + 5 * H, entry=gone)
+    db.get(Range, unbuilt.range_id).state = RangeState.created
+    db.flush()
+    db.query(RangeStateEvent).filter(RangeStateEvent.range_id == unbuilt.range_id).delete()
+    _usage_in_b(w)  # and another tenant's, for the platform administrator's scope
+    db.flush()
+    for scope in ({w["a"]}, None):
+        args = (db, scope, T0 - H, T0 + 9 * H)
+        full = derive(*args, now=T0 + 9 * H)
+        if scope:
+            assert {iv.user_id for iv in full} == {w["ann"].id, bob.id, cyd.id, eve.id, None}
+        for u in (w["ann"], bob, cyd, dee, eve):
+            mine = derive(*args, now=T0 + 9 * H, user_id=u.id)
+            want = [iv for iv in full if iv.user_id == u.id]
+            assert set(mine) == set(want) and len(mine) == len(want), u.display_name
+            assert bool(mine) == (u is not dee), u.display_name
+        assert derive(*args, now=T0 + 9 * H, user_id=uuid.uuid4()) == []
+
+
+def test_one_students_derivation_reads_only_their_own_labs_and_classes(world, monkeypatch):
+    from app.usage import derive as d
+
+    w = world
+    db = w["db"]
+    bob = _student(db, w["a"], "bob")
+    _lab(w, w["ann"], T0, T0 + 2 * H)
+    theirs = _lab(w, bob, T0, T0 + 2 * H)
+    cls = _class(w)
+    _class_range(w, cls, "seat", T0, T0 + 5 * H, entry=_entry(w, cls, w["ann"], T0))
+    db.flush()
+    seen = {}
+    for name in ("lab_intervals", "class_intervals", "other_range_intervals"):
+        real = getattr(d, name)
+
+        def spy(*a, _real=real, _name=name, **k):
+            out = _real(*a, **k)
+            seen[_name] = out
+            return out
+
+        monkeypatch.setattr(d, name, spy)
+    d.derive(db, {w["a"]}, T0 - H, T0 + 9 * H, now=T0 + 9 * H, user_id=bob.id)
+    assert [iv.source_id for iv in seen["lab_intervals"]] == [theirs.id]
+    assert seen["class_intervals"] == [] and "other_range_intervals" not in seen
