@@ -207,7 +207,8 @@ export function rateCardBody(f: RateForm, now = new Date(), allowPast = false): 
 export function inForce(cards: RateCard[], scope: string | null, at = new Date()): RateCard | null {
   return cards
     .filter(c => c.tenant_id === scope && Date.parse(c.effective_from) <= at.getTime())
-    .sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0] ?? null;
+    // Two cards from the same instant: the one added later wins, as the API prices it.
+    .sort((a, b) => b.effective_from.localeCompare(a.effective_from) || (b.created_at ?? '').localeCompare(a.created_at ?? ''))[0] ?? null;
 }
 
 export interface Helper {

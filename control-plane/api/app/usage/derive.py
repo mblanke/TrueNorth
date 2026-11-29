@@ -245,8 +245,9 @@ def class_intervals(
     if user_id is not None:
         # One Student: only the classes they are on the roll call of. Whole classes, never
         # only their own entry: a shared range's split needs everyone who was on it.
-        theirs = _tenant_filter(db.query(RollCallEntry.class_id), RollCallEntry.tenant_id, tenant_ids)
-        q = q.filter(ClassRange.class_id.in_(theirs.filter(RollCallEntry.user_id == user_id)))
+        # The class ranges themselves are filtered by tenant above, as in the full derivation.
+        theirs = db.query(RollCallEntry.class_id).filter(RollCallEntry.user_id == user_id)
+        q = q.filter(ClassRange.class_id.in_(theirs))
     q = q.filter(ClassRange.built_at.isnot(None), ClassRange.built_at < end)
     rows = q.filter(or_(ClassRange.torn_down_at.is_(None), ClassRange.torn_down_at > start)).all()
     if not rows:

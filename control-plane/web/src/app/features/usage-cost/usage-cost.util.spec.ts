@@ -111,6 +111,16 @@ describe('usage cost helpers', () => {
     expect(prefill([], 't1', at)).toEqual({ currency: 'CAD', vcpu: '0', ram: '0', diskMonth: '0', vm: '0' });
   });
 
+  it('takes the card added later when two start at the same instant, whatever order they arrive in', () => {
+    const at = new Date('2026-11-28T10:00:00Z');
+    const c = (id: string, created: string, use_default = false) => ({
+      id, tenant_id: 't1', effective_from: '2026-11-20T00:00:00Z', created_at: created, use_default,
+    } as RateCard);
+    const first = c('first', '2026-11-19T10:00:00Z'), back = c('back', '2026-11-19T11:00:00Z', true);
+    expect(inForce([first, back], 't1', at)!.id).toBe('back');
+    expect(inForce([back, first], 't1', at)!.id).toBe('back');
+  });
+
   it('names the organisation a card is for, and builds a return to the default with no rates', () => {
     const now = new Date('2026-11-28T10:00:00Z');
     const f: RateForm = { effectiveFrom: isoToLocal('2026-12-01T00:00:00Z'), currency: 'CAD', vcpu: '1', ram: '1',
