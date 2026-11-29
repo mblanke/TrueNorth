@@ -19878,7 +19878,6 @@
             "type": "string"
           },
           "per_gb_disk_hour": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Per Gb Disk Hour",
             "type": "string"
           },

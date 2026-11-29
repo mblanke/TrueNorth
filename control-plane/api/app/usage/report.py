@@ -61,8 +61,10 @@ def _key(iv: Interval, by: GroupBy) -> tuple[str, str | None]:
 
 def in_scope(model, tenant_ids: set[uuid.UUID] | None):
     """The predicate that keeps a name lookup inside ``tenant_ids`` (None: every tenant).
-    A course with no tenant is shared by all of them."""
-    if tenant_ids is None:
+    A course with no tenant is shared by all of them. A Student is named whatever tenant
+    they belong to today: the ids come from this scope's own usage, and a Student moved to
+    another tenant since is still the one who ran it."""
+    if tenant_ids is None or model is User:
         return true()
     scope = list(tenant_ids)
     if model is Tenant:

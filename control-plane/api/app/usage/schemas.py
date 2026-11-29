@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, field_serializer
 
 
 def _utc(v: datetime) -> datetime:
@@ -52,6 +52,11 @@ class RateCardOut(BaseModel):
     per_vm_hour: Decimal
     notes: str
     created_at: datetime | None = None
+
+    @field_serializer("per_gb_disk_hour", when_used="json")
+    def _plain(self, v: Decimal) -> str:
+        # Ten places of a small number print as an exponent ("0E-10"): write it out.
+        return f"{v:.10f}"
 
 
 class Figures(BaseModel):

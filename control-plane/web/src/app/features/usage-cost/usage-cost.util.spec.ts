@@ -35,7 +35,7 @@ describe('usage cost helpers', () => {
       iv({ start: '2026-11-02T16:00:00Z', end: '2026-11-03T09:00:00Z', compute: false, cost_total: 0.5 }),
       iv({ cost_total: 2 }),
       iv({ start: '2026-11-01T09:00:00Z', end: '2026-11-02T09:00:00Z', approximate: true, cost_total: 6 }),
-      iv({ range_id: 'r2', source: 'lab', range_name: null, class_name: null, start: '2026-11-05T10:00:00Z', end: '2026-11-05T12:00:00Z', cost_total: 1, vms: 1 }),
+      iv({ range_id: 'r2', source: 'lab', class_id: null, range_name: null, class_name: null, start: '2026-11-05T10:00:00Z', end: '2026-11-05T12:00:00Z', cost_total: 1, vms: 1 }),
     ]);
     expect(groups.map(g => g.key)).toEqual(['r1', 'r2']);
     const [seat, lab] = groups;
@@ -112,6 +112,8 @@ describe('usage cost helpers', () => {
     expect(g.currency).toBe('USD');
     expect(g.sizeUnknown).toBeTrue();
     expect(g.size).toBe('Size not known');
+    expect(rangeGroups([iv({ source: 'lab', class_id: 'k1', range_name: null })])[0].title).toBe('Class lab');
+    expect(rangeGroups([iv({ source: 'lab', class_id: null, range_name: null })])[0].title).toBe('Self-serve lab');
   });
 
   it('finds the card in force for a scope', () => {

@@ -812,6 +812,8 @@ def test_only_the_platform_admin_adds_a_card_that_starts_in_the_past(client, pri
     with acting(real_user(w["db"], UserRole.admin, w["b"])):
         resp = client.post("/usage/rate-cards", json=past)
         assert resp.status_code == 403 and "past" in resp.json()["detail"]
+        ten_ago = {**past, "effective_from": (clock - timedelta(minutes=10)).isoformat()}
+        assert client.post("/usage/rate-cards", json=ten_ago).status_code == 403
         # a browser's clock a little behind the server's is still "now"
         just_now = {**past, "effective_from": (clock - timedelta(minutes=2)).isoformat()}
         assert client.post("/usage/rate-cards", json=just_now).status_code == 201
@@ -830,7 +832,11 @@ def test_a_small_disk_rate_keeps_its_figure(client, priced, clock):
     with acting(real_user(w["db"], UserRole.admin, w["a"])):
         resp = client.post("/usage/rate-cards", json=card)
         assert resp.status_code == 201, resp.text
+        assert resp.json()["per_gb_disk_hour"] == "0.0000273973"  # written out, never an exponent
         assert float(resp.json()["per_gb_disk_hour"]) * 730 == pytest.approx(0.02, rel=1e-5)
+        zero = client.post("/usage/rate-cards", json={"effective_from": (clock + 2 * H).isoformat()})
+        assert zero.json()["per_gb_disk_hour"] == "0.0000000000"
+        assert all("E" not in c["per_gb_disk_hour"] for c in client.get("/usage/rate-cards").json())
         too_fine = {**card, "per_vcpu_hour": "0.0000001"}
         assert client.post("/usage/rate-cards", json=too_fine).status_code == 422
 
@@ -929,8 +935,9 @@ def test_names_come_only_from_the_callers_own_tenant(world):
     shared = Course(id=uuid.uuid4(), name="Shared Course", tenant_id=None)
     db.add(shared)
     db.flush()
+    # A Student is named whatever tenant they are in today (one moved since still ran it).
+    assert str(bea.id) in report._names(db, report.GroupBy.student, {str(bea.id)}, {w["a"]})
     theirs = {
-        report.GroupBy.student: bea.id,
         report.GroupBy.course: wb["course"].id,
         report.GroupBy.class_: cls_b.id,
         report.GroupBy.tenant: w["b"],
@@ -986,12 +993,33 @@ def test_a_formula_behind_leading_spaces_is_quoted_too(name):
 
 
 def test_a_torn_down_seat_and_a_deleted_range_before_the_period_are_not_loaded(world):
+    """The loaders themselves leave them out (the clip would hide them either way)."""
+    from app.usage.derive import _Sizes, class_intervals, other_range_intervals
+
     w = world
     db = w["db"]
     cls = _class(w)
     _class_range(w, cls, "seat", T0, T0 + 2 * H, entry=_entry(w, cls, w["ann"], T0))
     for r in db.query(Range).all():
         r.deleted_at = T0 + 2 * H
+    _range(db, w["a"], w["tpl"]).deleted_at = T0 + 2 * H
     db.flush()
-    assert derive(db, {w["a"]}, T0 + 3 * H, T0 + 9 * H, now=T0 + 9 * H) == []
-    assert derive(db, {w["a"]}, T0 + H, T0 + 9 * H, now=T0 + 9 * H) != []
+    late, end = T0 + 3 * H, T0 + 9 * H
+    assert class_intervals(db, {w["a"]}, late, end, end, _Sizes(db)) == []
+    assert other_range_intervals(db, {w["a"]}, late, end, end, _Sizes(db)) == []
+    assert class_intervals(db, {w["a"]}, T0 + H, end, end, _Sizes(db)) != []
+    assert other_range_intervals(db, {w["a"]}, T0 + H, end, end, _Sizes(db)) != []
+
+
+def test_a_student_with_no_row_but_with_history_is_still_readable(client, priced, monkeypatch):
+    """A Student whose row is gone: their usage in the caller's tenant answers, not 404."""
+    from app.usage import report
+    from app.usage.rates import Priced
+
+    w = priced
+    ghost = uuid.uuid4()
+    (iv,) = [i for i in derive(w["db"], {w["a"]}, T0 - H, T0 + 24 * H, now=T0 + 24 * H) if i.user_id == w["ann"].id]
+    monkeypatch.setattr(report, "student_intervals", lambda *a, **k: [(iv, Priced())])
+    with acting(real_user(w["db"], UserRole.admin, w["b"])):
+        resp = client.get(f"/usage/cost/students/{ghost}", params=_q())
+    assert resp.status_code == 200 and len(resp.json()["intervals"]) == 1

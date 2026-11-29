@@ -56,6 +56,11 @@ export const SOURCE_LABELS: Record<string, string> = {
   lab: 'Self-serve lab', class_seat: 'Seat range', class_shared: 'Shared class range', unattributed: 'Range',
 };
 
+/** A lab started for a class session is that class's, not self-serve. */
+function sourceLabel(iv: UsageInterval): string {
+  return iv.source === 'lab' && iv.class_id ? 'Class lab' : SOURCE_LABELS[iv.source] ?? 'Range';
+}
+
 export interface Part { hours: number; cost: number }
 export interface RangeGroup {
   key: string;
@@ -91,7 +96,7 @@ export function rangeGroups(intervals: UsageInterval[]): RangeGroup[] {
       { hours: 0, cost: 0 });
     const g: RangeGroup = {
       key,
-      title: `${SOURCE_LABELS[first.source] ?? 'Range'}${first.range_name ? ` · ${first.range_name}` : ''}`,
+      title: `${sourceLabel(first)}${first.range_name ? ` · ${first.range_name}` : ''}`,
       context: [first.course_name, first.class_name].filter(Boolean).join(' · '),
       size: first.size_unknown ? 'Size not known'
         : `${plural(first.vms, 'VM')}, ${first.vcpu} vCPU, ${round(first.ram_gb)} GB RAM, ${round(first.disk_gb).toLocaleString('en-CA')} GB disk`,
