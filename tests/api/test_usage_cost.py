@@ -1232,10 +1232,13 @@ def test_an_inactive_tenant_only_gets_a_card_that_starts_in_the_past(client, pri
     # its own admin cannot back-date, so an inactive tenant's admin can add nothing
     with acting(real_user(db, UserRole.admin, gone.id)):
         own = {"per_vcpu_hour": "0.5"}
-        assert client.post("/usage/rate-cards", json={**own, "effective_from": (clock + H).isoformat()}).status_code == 409
-        assert client.post("/usage/rate-cards", json={**own, "effective_from": (clock - H).isoformat()}).status_code == 403
+        assert (
+            client.post("/usage/rate-cards", json={**own, "effective_from": (clock + H).isoformat()}).status_code == 409
+        )
+        assert (
+            client.post("/usage/rate-cards", json={**own, "effective_from": (clock - H).isoformat()}).status_code == 403
+        )
     # and a tenant admin naming it learns nothing: 403 as for any other tenant, before any lookup
     with acting(real_user(db, UserRole.admin, w["b"])):
         resp = client.post("/usage/rate-cards", json={**card, "effective_from": (clock + H).isoformat()})
         assert resp.status_code == 403 and "another tenant" in resp.json()["detail"]
-
