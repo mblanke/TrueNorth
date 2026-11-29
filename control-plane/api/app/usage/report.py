@@ -156,7 +156,7 @@ def student_intervals(
     now: datetime | None = None,
 ) -> list[tuple[Interval, Priced]]:
     book = RateBook(db, tenant_ids)
-    found = [iv for iv in derive(db, tenant_ids, start, end, now) if iv.user_id == user_id]
+    found = derive(db, tenant_ids, start, end, now, user_id=user_id)
     return [(iv, price(book, iv)) for iv in sorted(found, key=lambda i: i.start)]
 
 

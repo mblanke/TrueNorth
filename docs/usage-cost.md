@@ -45,7 +45,9 @@ Labs are not cut by events; their own timestamps are already exact.
 - **Rates.** Each card sets a price per vCPU-hour, per GB-RAM-hour, per GB-disk-hour (shown as GB-month = ×730) and per VM-hour (licences). It also has a currency and an `effective_from`. Rates keep 6 decimal places; the disk rate keeps 10, because it is entered per month and divided by 730.
 - **Scope.** A card is either one tenant's or the platform default (`tenant_id` null). A tenant with no card of its own in force uses the platform default.
 - **Changing a price.** Add a new card with a later `effective_from`. Cards are never edited, and a tenant admin's card starts now or later, so a past month keeps the price it ran at. An interval that crosses a price change is split there.
-- **Back-dating.** Only the platform administrator can add a card that starts in the past, for their own organisation or as the platform default: to price history on a new install, or to correct it. Such a card reprices cost already reported from its date on. It is audit-logged like every card. (Decided by the owner, 2026-11-28, #554.)
+- **Back-dating.** Only the platform administrator can add a card that starts in the past, for any tenant or as the platform default: to price history on a new install, or to correct it. Such a card reprices cost already reported from its date on. It is audit-logged like every card. (Decided by the owner, 2026-11-28, #554.)
+- **Another tenant's card.** The platform administrator can add a card for any tenant (`tenant_id` in the request). A tenant admin can only price their own. The audit entry is filed under the tenant the card prices.
+- **Retiring a card.** A tenant's card is ended by a later one marked `use_default` ("Return to the platform default" on the page): from its date on the tenant pays the platform default again. It carries no rates, follows the same back-dating rule, and nothing is edited or deleted. With no platform default in force, that time is unpriced.
 - **No card in force.** Time with no card in force is counted but not costed. It shows as `unpriced_hours`.
 - **Who can add cards.** Adding a card needs `usage:admin` and is audit-logged. A platform-wide card needs the platform administrator (`PLATFORM_TENANT_ID`).
 
@@ -84,7 +86,8 @@ Split RAM and disk out the same way if you want them priced separately.
   - "Download CSV" fetches the same rows through the API client, so the sign-in token goes with it.
 - **Rate cards tab.**
   - Lists the platform default and each organisation's cards, newest first, marked "in force" or "scheduled".
-  - "New rate card" needs `usage:admin`. Only the platform administrator can choose the platform default, or a start in the past.
+  - "New rate card" needs `usage:admin`. Only the platform administrator can choose the platform default, another organisation, or a start in the past.
+  - "Return to the platform default" shows on an organisation that has its own card in force, to its own admin and to the platform administrator.
   - The form starts from the rates of the card in force for whoever the new card is for; changing "Applies to" starts it again from that scope's rates.
   - The disk rate is entered per GB-month and stored per GB-hour (÷ 730, 10 decimal places).
   - A helper works out rates from hardware cost, the years it is paid off over, monthly running cost, expected use and capacity. It stores nothing.

@@ -3,7 +3,8 @@
 """Pricing an interval with the rate card in force for each part of it.
 
 The card in force for a tenant at time t is that tenant's latest card with
-``effective_from <= t``; with none, the platform default's (``tenant_id`` null). An
+``effective_from <= t``; with none, or when that card is a return to the default
+(``use_default``), the platform default's (``tenant_id`` null). An
 interval that crosses a card change is split there and each part priced with its own card.
 A part with no card in force is unpriced: its hours count, its cost is zero, and the row
 says so.
@@ -30,6 +31,7 @@ class Card:
     ram_gb: float
     disk_gb: float
     vm: float
+    use_default: bool = False  # a tenant's return to the platform default: prices nothing itself
 
 
 @dataclass
@@ -76,6 +78,7 @@ def _card(row: RateCard) -> Card:
         ram_gb=float(row.per_gb_ram_hour),
         disk_gb=float(row.per_gb_disk_hour),
         vm=float(row.per_vm_hour),
+        use_default=bool(row.use_default),
     )
 
 
@@ -110,7 +113,7 @@ class RateBook:
                     found = card
                 else:
                     break
-            if found is not None:
+            if found is not None and not found.use_default:
                 return found
         return None
 

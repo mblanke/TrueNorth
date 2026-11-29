@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Index, Numeric, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Numeric, String, false, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Base
@@ -39,6 +39,9 @@ class RateCard(TimestampMixin, Base):
     per_gb_disk_hour: Mapped[Decimal] = mapped_column(DISK_RATE, nullable=False, default=0)
     per_vm_hour: Mapped[Decimal] = mapped_column(RATE, nullable=False, default=0)
     notes: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+    # A tenant's card that prices nothing itself: from ``effective_from`` on the tenant pays
+    # the platform default again. How a card is retired without editing or deleting one.
+    use_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     created_by: Mapped[uuid.UUID | None] = mapped_column(GUID(), ForeignKey("users.id"), nullable=True)
 
 

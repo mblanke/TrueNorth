@@ -19098,6 +19098,17 @@ export interface components {
              * @default false
              */
             platform_wide?: boolean;
+            /**
+             * Tenant Id
+             * @description The tenant the card is for. Default: the caller's. Another tenant: platform administrator only
+             */
+            tenant_id?: string | null;
+            /**
+             * Use Default
+             * @description No rates of its own: from effective_from on the tenant pays the platform default again
+             * @default false
+             */
+            use_default?: boolean;
         };
         /** RateCardOut */
         RateCardOut: {
@@ -19127,6 +19138,11 @@ export interface components {
             per_vm_hour: string;
             /** Tenant Id */
             tenant_id: string | null;
+            /**
+             * Use Default
+             * @default false
+             */
+            use_default?: boolean;
         };
         /** ReadinessClassOut */
         ReadinessClassOut: {

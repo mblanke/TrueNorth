@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, field_serializer
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, field_serializer, model_validator
 
 
 def _utc(v: datetime) -> datetime:
@@ -37,6 +37,22 @@ class RateCardIn(BaseModel):
     per_vm_hour: Rate = Field(Decimal(0), description="Per running VM-hour, e.g. guest OS licences")
     notes: str = Field("", max_length=1000)
     platform_wide: bool = Field(False, description="The default for every tenant (platform administrator only)")
+    tenant_id: uuid.UUID | None = Field(
+        None,
+        description="The tenant the card is for. Default: the caller's. Another tenant: platform administrator only",
+    )
+    use_default: bool = Field(
+        False,
+        description="No rates of its own: from effective_from on the tenant pays the platform default again",
+    )
+
+    @model_validator(mode="after")
+    def _one_scope(self) -> RateCardIn:
+        if self.platform_wide and self.tenant_id is not None:
+            raise ValueError("a card is the platform default or one tenant's, not both")
+        if self.platform_wide and self.use_default:
+            raise ValueError("the platform default cannot return to itself")
+        return self
 
 
 class RateCardOut(BaseModel):
@@ -51,6 +67,7 @@ class RateCardOut(BaseModel):
     per_gb_disk_hour: Decimal
     per_vm_hour: Decimal
     notes: str
+    use_default: bool = False
     created_at: datetime | None = None
 
     @field_serializer("per_gb_disk_hour", when_used="json")

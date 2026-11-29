@@ -41,7 +41,7 @@ import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
-from sqlalchemy import or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from ..classes.models import Class, ClassRange, ClassRangeKind, ClassSession, RollCallEntry, RollCallStatus
@@ -114,9 +114,26 @@ def _tenant_filter(q, column, tenant_ids: set[uuid.UUID] | None):
     return q if tenant_ids is None else q.filter(column.in_(list(tenant_ids)))
 
 
-def lab_intervals(db: Session, tenant_ids, start: datetime, end: datetime, now: datetime, sizes: _Sizes):
+def _lab_ends_after(start: datetime):
+    """The labs whose interval can reach past ``start``: the end rule of ``lab_intervals``
+    below, as a filter. It must keep every row that rule would end after ``start``."""
+    ended = func.coalesce(LabSession.state_since, LabSession.ended_at, LabSession.updated_at)
+    return or_(
+        and_(LabSession.state.in_(lab.TERMINAL), or_(ended.is_(None), ended > start)),
+        LabSession.state.in_(lab.HOLDS_RESOURCES),
+        and_(
+            LabSession.state.notin_(lab.TERMINAL + lab.HOLDS_RESOURCES),
+            or_(LabSession.ended_at.is_(None), LabSession.ended_at > start),
+        ),
+    )
+
+
+def lab_intervals(db: Session, tenant_ids, start: datetime, end: datetime, now: datetime, sizes: _Sizes, user_id=None):
     q = _tenant_filter(db.query(LabSession), LabSession.tenant_id, tenant_ids)
     q = q.filter(LabSession.provisioning_at.isnot(None), LabSession.provisioning_at < end)
+    q = q.filter(_lab_ends_after(start))
+    if user_id is not None:
+        q = q.filter(LabSession.user_id == user_id)
     rows = q.all()
     release_course = dict(
         db.query(CourseRelease.id, CourseRelease.course_id)
@@ -221,8 +238,15 @@ def _split(base: Interval, attendance) -> list[Interval]:
     return out
 
 
-def class_intervals(db: Session, tenant_ids, start: datetime, end: datetime, now: datetime, sizes: _Sizes):
+def class_intervals(
+    db: Session, tenant_ids, start: datetime, end: datetime, now: datetime, sizes: _Sizes, user_id=None
+):
     q = _tenant_filter(db.query(ClassRange), ClassRange.tenant_id, tenant_ids)
+    if user_id is not None:
+        # One Student: only the classes they are on the roll call of. Whole classes, never
+        # only their own entry: a shared range's split needs everyone who was on it.
+        theirs = _tenant_filter(db.query(RollCallEntry.class_id), RollCallEntry.tenant_id, tenant_ids)
+        q = q.filter(ClassRange.class_id.in_(theirs.filter(RollCallEntry.user_id == user_id)))
     q = q.filter(ClassRange.built_at.isnot(None), ClassRange.built_at < end)
     rows = q.filter(or_(ClassRange.torn_down_at.is_(None), ClassRange.torn_down_at > start)).all()
     if not rows:
@@ -401,15 +425,24 @@ def _refine(base: Interval, evs: list[_Event] | None) -> list[Interval]:
 
 
 def derive(
-    db: Session, tenant_ids: set[uuid.UUID] | None, start: datetime, end: datetime, now: datetime | None = None
+    db: Session,
+    tenant_ids: set[uuid.UUID] | None,
+    start: datetime,
+    end: datetime,
+    now: datetime | None = None,
+    user_id: uuid.UUID | None = None,
 ) -> list[Interval]:
-    """Every usage interval of ``tenant_ids`` (None: every tenant), clipped to ``[start, end)``."""
+    """Every usage interval of ``tenant_ids`` (None: every tenant), clipped to ``[start, end)``.
+    With ``user_id``: that Student's only, the same intervals the full derivation gives them,
+    read from their own labs and classes instead of the whole scope."""
     now = _aware(now) or datetime.now(UTC)
     start, end = _aware(start), min(_aware(end), now)
     sizes = _Sizes(db)
-    found = (
-        lab_intervals(db, tenant_ids, start, end, now, sizes)
-        + class_intervals(db, tenant_ids, start, end, now, sizes)
-        + other_range_intervals(db, tenant_ids, start, end, now, sizes)
+    found = lab_intervals(db, tenant_ids, start, end, now, sizes, user_id) + class_intervals(
+        db, tenant_ids, start, end, now, sizes, user_id
     )
+    if user_id is None:
+        found += other_range_intervals(db, tenant_ids, start, end, now, sizes)  # no Student owns these
+    else:
+        found = [iv for iv in found if iv.user_id == user_id]
     return [c for iv in found if (c := _clip(iv, start, end)) is not None]

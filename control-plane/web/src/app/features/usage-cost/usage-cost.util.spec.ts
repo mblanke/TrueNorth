@@ -104,7 +104,27 @@ describe('usage cost helpers', () => {
     expect(prefill(cards, null, at)).toEqual({ currency: 'CAD', vcpu: '0.018', ram: '0.0045', diskMonth: '0.02', vm: '0' });
     expect(prefill(cards, 't1', at).vcpu).toBe('0.012');
     expect(prefill(cards, 't1', at).currency).toBe('USD');
-    expect(prefill(cards, 't9', at)).toEqual({ currency: 'CAD', vcpu: '0', ram: '0', diskMonth: '0', vm: '0' });
+    // an organisation with no card, or one that returned to the default, starts from the default it pays
+    expect(prefill(cards, 't9', at).vcpu).toBe('0.018');
+    const back = { ...card('t1', '0.000000'), id: 'back', effective_from: '2026-11-20T00:00:00Z', use_default: true } as RateCard;
+    expect(prefill([...cards, back], 't1', at)).toEqual(prefill(cards, null, at));
+    expect(prefill([], 't1', at)).toEqual({ currency: 'CAD', vcpu: '0', ram: '0', diskMonth: '0', vm: '0' });
+  });
+
+  it('names the organisation a card is for, and builds a return to the default with no rates', () => {
+    const now = new Date('2026-11-28T10:00:00Z');
+    const f: RateForm = { effectiveFrom: isoToLocal('2026-12-01T00:00:00Z'), currency: 'CAD', vcpu: '1', ram: '1',
+      diskMonth: '1', vm: '0', notes: '', platformWide: false, tenantId: 't2' };
+    const other = rateCardBody(f, now) as Exclude<ReturnType<typeof rateCardBody>, string>;
+    expect(other.tenant_id).toBe('t2');
+    expect(other.platform_wide).toBeFalse();
+    expect((rateCardBody({ ...f, platformWide: true }, now) as typeof other).tenant_id).toBeNull();
+    const back = rateCardBody({ ...f, useDefault: true, vcpu: 'not a number' }, now) as typeof other;
+    expect(back.use_default).toBeTrue();
+    expect(back.tenant_id).toBe('t2');
+    expect(back.per_vcpu_hour).toBe('0');
+    expect(rateCardBody({ ...f, useDefault: true, platformWide: true }, now)).toContain('cannot return to itself');
+    expect(rateCardBody({ ...f, useDefault: true, effectiveFrom: isoToLocal('2026-11-01T00:00:00Z') }, now)).toContain('never changes');
   });
 
   it("formats a range group in its intervals' currency, and says when the size is not known", () => {

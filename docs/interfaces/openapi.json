@@ -19837,6 +19837,25 @@
             "description": "The default for every tenant (platform administrator only)",
             "title": "Platform Wide",
             "type": "boolean"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tenant the card is for. Default: the caller's. Another tenant: platform administrator only",
+            "title": "Tenant Id"
+          },
+          "use_default": {
+            "default": false,
+            "description": "No rates of its own: from effective_from on the tenant pays the platform default again",
+            "title": "Use Default",
+            "type": "boolean"
           }
         },
         "required": [
@@ -19907,6 +19926,11 @@
               }
             ],
             "title": "Tenant Id"
+          },
+          "use_default": {
+            "default": false,
+            "title": "Use Default",
+            "type": "boolean"
           }
         },
         "required": [
