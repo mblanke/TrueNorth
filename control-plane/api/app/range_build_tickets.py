@@ -53,6 +53,7 @@ import hashlib
 import json
 import logging
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, func, or_
@@ -85,35 +86,48 @@ def sweep(db: Session, *, now: datetime | None = None, limit: int = SWEEP_LIMIT)
     ``ready``. Commits after each range. Returns how many ranges it acted on."""
     since = (now or datetime.now(UTC)) - SWEEP_WINDOW
     acted = 0
-    failed_rows = (
-        db.query(Range)
+    failed_ids = [
+        rid
+        for (rid,) in db.query(Range.id)
         .filter(
             Range.state == RangeState.failed,
             Range.updated_at >= since,
             Range.tenant_id.isnot(None),
             Range.deleted_at.is_(None),
         )
-        .order_by(Range.updated_at.desc())
-        .limit(limit)
+        .order_by(Range.updated_at.desc(), Range.id)
         .all()
-    )
-    newest = _newest_ops(db, failed_rows)
-    seen = _last_seen(db, [op.id for op in newest.values()])
-    for rng in failed_rows:
-        op = newest.get(rng.id)
-        if op is None or op.action != "provision" or _abandoned(op):
-            continue  # a failed destroy, stop or start is not a build failure; an abandon is a person's call
-        last = seen.get(str(op.id))
-        if last is not None and rng.updated_at and _aware(last) >= _aware(rng.updated_at) + SEEN_MARGIN:
-            continue  # nothing recorded on the range since its ticket was last written
-        acted += _guarded(db, rng, op, failed)
-        db.commit()
+    ]
+    for start in range(0, len(failed_ids), limit):  # every failed range of the window, a page at a time
+        page = db.query(Range).filter(Range.id.in_(failed_ids[start : start + limit])).all()
+        newest = _newest_ops(db, page)
+        seen = _last_seen(db, [op.id for op in newest.values()])
+        for rng in page:
+            op = newest.get(rng.id)
+            if op is None or op.action != "provision" or _abandoned(op):
+                continue  # a failed destroy, stop or start is not a build failure; an abandon is a person's call
+            last = seen.get(str(op.id))
+            if last is not None and rng.updated_at and _aware(last) >= _aware(rng.updated_at) + SEEN_MARGIN:
+                continue  # nothing recorded on the range since its ticket was last written
+            acted += _guarded(db, rng, op, failed)
+            db.commit()
     for rng in _rebuilt(db, since, limit):
         op = _newest_ops(db, [rng]).get(rng.id)
         if op is not None and op.action == "provision" and op.status != "failed":
             acted += _guarded(db, rng, op, succeeded)
             db.commit()
     return acted
+
+
+def _later(op, failed_op) -> bool:
+    """``op`` is a build accepted after ``failed_op``: on the same range, a higher generation; on
+    a rebuilt range, accepted no earlier (whole seconds on SQLite). Not a sibling range of the
+    same name built before the failure and still ready."""
+    if op.range_id == failed_op.range_id:
+        return op.generation > failed_op.generation
+    if op.created_at is None or failed_op.created_at is None:
+        return False
+    return _aware(op.created_at) >= _aware(failed_op.created_at)
 
 
 def _aware(at: datetime | None) -> datetime | None:
@@ -235,13 +249,12 @@ def failed(db: Session, rng: Range, op) -> Ticket | None:
         type="incident",
         category="range",
         priority="high" if _class_booked(db, rng) else "medium",
-        subject=_subject(rng, details)[:500],
+        subject=_mask(db, rng, _subject(rng, details))[:500],
         description=_mask(db, rng, _body(rng, op, details)),
         range_id=rng.id,
         queue_id=queue.id,
         status="open",
     )
-    t.subject = _mask(db, rng, t.subject)
     for _attempt in range(5):  # the router's numbering, with its unique-constraint backstop
         t.number, t.board_order = tk._allocate_number(db, tid), tk._next_board_order(db, tid)
         try:
@@ -265,17 +278,21 @@ def failed(db: Session, rng: Range, op) -> Ticket | None:
 def succeeded(db: Session, rng: Range, op) -> Ticket | None:
     """Comment once on the range's newest open failure ticket that deployment ``op`` built
     it. The ticket stays open. Does not commit."""
+    from .range_ops import RangeOperation
     from .routers import tickets as tk
 
     tid = rng.tenant_id
-    t = (
-        db.query(Ticket)
+    same = Range.id == rng.id
+    if rng.name and rng.template_id:  # a rebuild on a new row: same name and template
+        same = or_(same, and_(Range.name == rng.name, Range.template_id == rng.template_id))
+    candidates = (
+        db.query(Ticket, TicketActivity.new_value)
         .join(TicketActivity, TicketActivity.ticket_id == Ticket.id)
         .join(Range, Range.id == Ticket.range_id)
         .filter(
             Ticket.tenant_id == tid,
             Range.tenant_id == tid,
-            or_(Range.id == rng.id, and_(Range.name == rng.name, Range.template_id == rng.template_id)),
+            same,
             Ticket.deleted_at.is_(None),
             Ticket.status.notin_(CLOSED),
             TicketActivity.tenant_id == tid,
@@ -283,8 +300,17 @@ def succeeded(db: Session, rng: Range, op) -> Ticket | None:
             TicketActivity.new_value != str(op.id),
         )
         .order_by(Ticket.created_at.desc(), Ticket.number.desc())
-        .first()
+        .all()
     )
+    t = None
+    for ticket, failed_op_id in candidates:
+        try:
+            failed_op = db.get(RangeOperation, uuid.UUID(failed_op_id))
+        except ValueError:
+            continue
+        if failed_op is not None and failed_op.tenant_id == tid and _later(op, failed_op):
+            t = ticket
+            break
     if t is None:
         return None
     tk.default_queue_for(db, tid)  # the lock order of POST /tickets
@@ -342,7 +368,7 @@ def _first_failure(rng: Range, details: dict) -> str:
 
 
 def _subject(rng: Range, details: dict) -> str:
-    return f"Range build failed: {rng.name or rng.id} ({_first_failure(rng, details)[:300]})"
+    return f"Range build failed: {rng.name or rng.id} ({_first_failure(rng, details)})"
 
 
 def _errors_text(details: dict) -> str:

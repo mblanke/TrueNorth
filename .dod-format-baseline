@@ -257,7 +257,6 @@ control-plane/worker/worker/provisioners/vsphere_roles.py
 control-plane/worker/worker/provisioners/vsphere_securityonion.py
 control-plane/worker/worker/provisioners/vsphere_tags.py
 control-plane/worker/worker/provisioners/vsphere_vlans.py
-control-plane/worker/worker/range_alloc.py
 control-plane/worker/worker/range_drift.py
 control-plane/worker/worker/range_inventory.py
 control-plane/worker/worker/range_inventory_db.py

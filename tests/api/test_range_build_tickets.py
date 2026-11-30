@@ -341,18 +341,36 @@ def test_a_closed_ticket_gets_no_comment_when_the_deployment_is_seen_again(clien
     assert len(_tickets(db_session, rng)) == 1
 
 
-def test_many_newer_ready_ranges_do_not_crowd_out_a_failed_one(client, db_session, world):
-    rng, _ = _failed_build(client, db_session, world)
-    tmpl = db_session.get(Range, rng.id).template
-    for i in range(rbt.SWEEP_LIMIT + 5):
-        db_session.add(
-            Range(
-                id=uuid.uuid4(), name=f"busy {i}", template_id=tmpl.id, tenant_id=world["a"].id, state=RangeState.ready
-            )
-        )
+def test_more_failed_ranges_than_a_page_all_get_a_ticket(client, db_session, world):
+    """The pass pages through every failed range of its window, not just the newest page."""
+    failed = []
+    for i in range(5):
+        rng, _ = _failed_build(client, db_session, world)
+        db_session.get(Range, rng.id).name = f"AD Range {i}"
+        failed.append(rng)
     db_session.commit()
-    rbt.sweep(db_session)
-    assert len(_tickets(db_session, rng)) == 1
+    rbt.sweep(db_session, limit=2)
+    assert all(len(_tickets(db_session, rng)) == 1 for rng in failed)
+
+
+def test_an_older_ready_sibling_of_the_same_name_is_not_a_later_build(client, db_session, world):
+    """Two ranges named alike from one template: the one built and ready before the other
+    failed does not tell the failure ticket "a later build succeeded"."""
+    from app.range_ops import RangeOperation
+
+    sibling = _range(client, db_session, world)
+    tmpl = db_session.get(Range, sibling.id).template
+    sib_op = _provision(client, sibling)
+    _worker_reports(db_session, sibling, "ready", GOOD_OUTPUT)
+    db_session.get(RangeOperation, uuid.UUID(sib_op)).created_at = datetime.now(UTC) - timedelta(hours=1)
+    db_session.commit()
+    rng = _range(client, db_session, world, tmpl=tmpl)
+    _provision(client, rng)
+    _worker_reports(db_session, rng, "failed", FAILED_OUTPUT, ROLE_ERROR)
+    _pass(client, db_session, rng)
+    _pass(client, db_session, sibling)
+    [t] = _tickets(db_session, rng)
+    assert db_session.query(TicketComment).filter(TicketComment.ticket_id == t.id).count() == 0
 
 
 def _class_range(db, world, rng, *, booked: bool) -> None:
