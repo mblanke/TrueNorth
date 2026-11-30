@@ -294,6 +294,16 @@ def _seed_dev_data(dev_account: bool = True) -> None:
     except Exception as e:
         db.rollback()
         logger.warning("Acknowledgement draft seed failed: %s", e)
+    # The wiki's built-in documentation, for every tenant (#571). Idempotent and never touches a
+    # page a person has edited or deleted; WIKI_DOCS_SEED=false turns it off.
+    try:
+        if _env_flag("WIKI_DOCS_SEED"):
+            from .wiki_seed import seed_all_tenants
+
+            seed_all_tenants(db)
+    except Exception as e:
+        db.rollback()
+        logger.warning("Wiki documentation seed failed: %s", e)
     finally:
         db.close()
 
@@ -457,6 +467,7 @@ from .routers import (
     ticket_triage_router,
     tickets_router,
     transcript_router,
+    wiki_docs_router,
     wiki_images_router,
     wiki_router,
 )
@@ -562,6 +573,7 @@ app.include_router(greyspace_router)
 # Knowledge base, trouble tickets ("Support") and the in-app notification bell
 app.include_router(wiki_router)
 app.include_router(wiki_images_router)
+app.include_router(wiki_docs_router)
 app.include_router(ticket_triage_router)  # before tickets: /tickets/ai-triage/status is not a ticket id
 app.include_router(tickets_router)
 app.include_router(notifications_router)

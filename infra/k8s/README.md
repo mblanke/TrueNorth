@@ -80,7 +80,7 @@ worker pings, `helm test`).
   limited to DNS, the release and `networkPolicy.egress.to`.
 - **Beat** is one replica with the `Recreate` strategy: two would double every periodic
   task. **Flower** is off; when on, reach it with `kubectl port-forward`.
-- The api and worker images carry `content/catalogue` and `content/mitre` at
+- The api image also carries `content/wiki` (the built-in wiki documentation); the api and worker images carry `content/catalogue` and `content/mitre` at
   `/app/content` (a named `content` build context), so the software catalogue and ATT&CK
   id checks work without a checkout; compose runs the same copy.
 - The **scenario-engine** image is not a service: an init container copies it into the

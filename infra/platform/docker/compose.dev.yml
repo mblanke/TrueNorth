@@ -249,6 +249,7 @@ services:
       - ../../../scenario-engine:/opt/scenario-engine:ro
       - ../../../content/catalogue:/app/content/catalogue:ro  # GET /software-catalogue
       - ../../../content/mitre:/app/content/mitre:ro  # attack_catalogue.py (ATT&CK id checks)
+      - ../../../content/wiki:/app/content/wiki:ro  # wiki_seed.py: edit the built-in wiki pages live
     depends_on:
       postgres:
         condition: service_healthy
