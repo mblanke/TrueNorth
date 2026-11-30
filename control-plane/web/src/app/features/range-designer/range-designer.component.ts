@@ -12,6 +12,7 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSliderModule } from '@angular/material/slider';
 import { MatDividerModule } from '@angular/material/divider';
+import { MatMenuModule } from '@angular/material/menu';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import {
   MatDialog,
@@ -243,6 +244,7 @@ export class TextPromptDialogComponent {
     MatTooltipModule,
     MatSliderModule,
     MatDividerModule,
+    MatMenuModule,
     MatSnackBarModule,
     MatDialogModule,
     FilterCategoryPipe,
@@ -347,46 +349,63 @@ export class TextPromptDialogComponent {
           </a>
           <span class="canvas-title">Range Topology</span>
           <span class="canvas-info">{{ elementCount() }} nodes &middot; {{ linkCount() }} links</span>
-          <span class="spacer"></span>
-          <button mat-icon-button matTooltip="Undo (Ctrl+Z)" (click)="undo()" [disabled]="!canUndo()">
-            <mat-icon>undo</mat-icon>
-          </button>
-          <button mat-icon-button matTooltip="Redo (Ctrl+Y)" (click)="redo()" [disabled]="!canRedo()">
-            <mat-icon>redo</mat-icon>
-          </button>
-          <button mat-stroked-button (click)="autoLayout()">
-            <mat-icon>auto_fix_high</mat-icon> Auto Layout
-          </button>
-          <button mat-stroked-button color="primary" (click)="saveDiagram()" [disabled]="!rangeId()"
-                  [matTooltip]="dirty() ? 'Unsaved changes' : 'Save diagram'">
-            <mat-icon>save</mat-icon> Save
-            @if (dirty()) {
-              <span class="dirty-dot"></span>
-            }
-          </button>
-          <button mat-flat-button color="primary" (click)="saveTopology()" [disabled]="!rangeId() || savingTopology()"
-                  matTooltip="Make this diagram the topology the range provisions (VMs, OS, specs, VLANs)">
-            <mat-icon>account_tree</mat-icon> Save topology
-          </button>
-          <button mat-stroked-button [routerLink]="['/topology-3d']" [queryParams]="{ range: rangeId() }"
-                  [disabled]="!rangeId()" matTooltip="View the saved diagram in 3D">
-            <mat-icon>3d_rotation</mat-icon> View in 3D
-          </button>
-          <button mat-stroked-button (click)="exportTopology('yaml')"
-                  matTooltip="Download the provisionable template as YAML">
-            <mat-icon>download</mat-icon> Export YAML
-          </button>
-          <button mat-stroked-button (click)="exportTopology('json')"
-                  matTooltip="Download the provisionable template as JSON">
-            <mat-icon>data_object</mat-icon> Export JSON
-          </button>
-          <button mat-stroked-button (click)="importYaml()" [disabled]="importingYaml()"
-                  matTooltip="Load a range template YAML (such as an exported one) onto the canvas">
-            <mat-icon>upload</mat-icon> {{ importingYaml() ? 'Validating…' : 'Import YAML' }}
-          </button>
-          <button mat-stroked-button (click)="importNmap()" class="nmap-btn">
-            <mat-icon>radar</mat-icon> Import Nmap
-          </button>
+          <span class="toolbar-history">
+            <button mat-icon-button matTooltip="Undo (Ctrl+Z)" (click)="undo()" [disabled]="!canUndo()">
+              <mat-icon>undo</mat-icon>
+            </button>
+            <button mat-icon-button matTooltip="Redo (Ctrl+Y)" (click)="redo()" [disabled]="!canRedo()">
+              <mat-icon>redo</mat-icon>
+            </button>
+          </span>
+          <span class="toolbar-actions">
+            <button mat-stroked-button color="primary" (click)="saveDiagram()" [disabled]="!rangeId()"
+                    [matTooltip]="dirty() ? 'Unsaved changes' : 'Save diagram'">
+              <mat-icon>save</mat-icon> Save
+              @if (dirty()) {
+                <span class="dirty-dot"></span>
+              }
+            </button>
+            <button mat-flat-button color="primary" (click)="saveTopology()" [disabled]="!rangeId() || savingTopology()"
+                    matTooltip="Make this diagram the topology the range provisions (VMs, OS, specs, VLANs)">
+              <mat-icon>account_tree</mat-icon> Save topology
+            </button>
+            <button mat-stroked-button class="toolbar-menu-btn" [matMenuTriggerFor]="importMenu"
+                    [disabled]="importingYaml()" matTooltip="Load a template YAML or an Nmap scan onto the canvas">
+              <mat-icon>upload</mat-icon> {{ importingYaml() ? 'Validating…' : 'Import' }}
+              <mat-icon iconPositionEnd>arrow_drop_down</mat-icon>
+            </button>
+            <mat-menu #importMenu="matMenu">
+              <button mat-menu-item (click)="importYaml()"
+                      matTooltip="Load a range template YAML (such as an exported one) onto the canvas" matTooltipPosition="left">
+                <mat-icon>description</mat-icon> Import YAML
+              </button>
+              <button mat-menu-item (click)="importNmap()" class="nmap-btn">
+                <mat-icon>radar</mat-icon> Import Nmap
+              </button>
+            </mat-menu>
+            <button mat-stroked-button class="toolbar-menu-btn" [matMenuTriggerFor]="moreMenu" matTooltip="Layout, 3D view and export">
+              <mat-icon>more_horiz</mat-icon> More
+              <mat-icon iconPositionEnd>arrow_drop_down</mat-icon>
+            </button>
+            <mat-menu #moreMenu="matMenu">
+              <button mat-menu-item (click)="autoLayout()">
+                <mat-icon>auto_fix_high</mat-icon> Auto Layout
+              </button>
+              <button mat-menu-item [routerLink]="['/topology-3d']" [queryParams]="{ range: rangeId() }"
+                      [disabled]="!rangeId()" matTooltip="View the saved diagram in 3D" matTooltipPosition="left">
+                <mat-icon>3d_rotation</mat-icon> View in 3D
+              </button>
+              <mat-divider></mat-divider>
+              <button mat-menu-item (click)="exportTopology('yaml')"
+                      matTooltip="Download the provisionable template as YAML" matTooltipPosition="left">
+                <mat-icon>download</mat-icon> Export YAML
+              </button>
+              <button mat-menu-item (click)="exportTopology('json')"
+                      matTooltip="Download the provisionable template as JSON" matTooltipPosition="left">
+                <mat-icon>data_object</mat-icon> Export JSON
+              </button>
+            </mat-menu>
+          </span>
         </div>
         <div class="shortcut-hint">
           Ctrl+S save &middot; Ctrl+Z undo &middot; Ctrl+Y redo &middot; Ctrl+D duplicate &middot;
@@ -683,20 +702,42 @@ export class TextPromptDialogComponent {
     }
     .canvas-toolbar {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 12px;
+      gap: 8px 12px;
       padding: 8px 16px;
       background: var(--bg-secondary);
       border-bottom: 1px solid var(--border);
     }
+    .canvas-title, .canvas-info {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
     .canvas-title { color: var(--text-primary); font-weight: 600; font-size: 15px; }
     .canvas-info { color: var(--text-muted); font-size: 12px; }
-    .canvas-toolbar .spacer { flex: 1; }
-    .canvas-toolbar button {
+    /* The actions wrap as one group, right-aligned, under the title when the centre
+       column is too narrow for both. */
+    .canvas-toolbar .toolbar-history { display: flex; margin-left: auto; }
+    .canvas-toolbar .toolbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+      min-width: 0;
+    }
+    .canvas-toolbar .mat-mdc-button-base { white-space: nowrap; flex-shrink: 0; font-size: 13px; }
+    /* Outline and icon buttons take the accent; the filled primary button keeps its own
+       contrasting label colour (an accent label on an accent fill was invisible). */
+    .canvas-toolbar .mat-mdc-outlined-button,
+    .canvas-toolbar .mat-mdc-icon-button {
       color: var(--accent) !important;
       border-color: var(--border) !important;
-      font-size: 13px;
     }
+    .canvas-toolbar .toolbar-menu-btn .mat-icon[iconPositionEnd] { margin-left: 2px; margin-right: -6px; }
     .canvas-stage {
       position: relative;
       flex: 1;
