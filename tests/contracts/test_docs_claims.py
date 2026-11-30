@@ -71,6 +71,11 @@ def test_the_rc_upgrade_notes_exist_and_state_the_migration_fact():
     assert "d6f8b0a2c4e5" in rc23 and "refuses" in rc23, "rc23's notes must name its migration and that it can refuse"
     assert (versions / "d6f8b0a2c4e5_imported_results_one_first_result.py").exists()
     assert "v1.2.0-rc23.md" in (ROOT / "docs/guides/06-operations-runbook.md").read_text(encoding="utf-8")
+    rc24 = (ROOT / "docs/release-notes/v1.2.0-rc24.md").read_text(encoding="utf-8")
+    for rev in ("e7a9c1b3d5f6", "f8b0d2c4e6a7", "a9c1e3f5b7d8", "b1d3f5a7c9e0"):
+        assert rev in rc24, f"rc24's notes must name migration {rev}"
+        assert list(versions.glob(f"{rev}_*.py")), rev
+    assert "v1.2.0-rc24.md" in (ROOT / "docs/guides/06-operations-runbook.md").read_text(encoding="utf-8")
 
 
 def test_the_role_guides_are_checked():
