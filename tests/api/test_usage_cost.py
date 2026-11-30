@@ -10,6 +10,7 @@ Admins only; a tenant admin sees their own tenant.
 
 from __future__ import annotations
 
+import itertools
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
@@ -167,6 +168,11 @@ def world(db_session):
     }
 
 
+# Each lab its own activity. Three random hex digits collided about once in 200 runs of this
+# file: two of one Student's labs on the same release then broke uq_lab_session_key.
+_ACTIVITY = itertools.count(1)
+
+
 def _lab(w, user, start, end, state="destroyed", **kw) -> LabSession:
     db = w["db"]
     rng = _range(db, w["a"], w["tpl"], RangeState.destroyed if state == "destroyed" else RangeState.running)
@@ -175,7 +181,7 @@ def _lab(w, user, start, end, state="destroyed", **kw) -> LabSession:
         tenant_id=w["a"],
         user_id=user.id,
         release_id=w["rel"].id,
-        activity_id=f"mod_{uuid.uuid4().hex[:3]}",
+        activity_id=f"mod_{next(_ACTIVITY):06d}",  # unique: (user, release, activity) is a key
         state=state,
         profile_id="p",
         profile_digest="0" * 64,
