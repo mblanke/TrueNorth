@@ -45,7 +45,4 @@ Containers restart on their own after a server reboot. After any reboot, still c
 
 ## Quick checklist
 
-**Daily:** System Health green; no firing alert; the service list clean; last night's backup and its off-host copy confirmed by the platform operator.
-**Weekly:** disk below 80 percent and the certificate expiry date noted; AD Sync panel read; Feeds panel without errors.
-**Quarterly:** restore drill done and failed back; escrow custodians and vault password confirmed.
-**Each upgrade:** release notes read; window agreed; last backup off the host.
+**Daily:** System Health green; no firing alert; the service list clean; last night's backup and its off-host copy confirmed by the platform operator. **Weekly:** disk below 80 percent and the certificate expiry date noted; AD Sync panel read; Feeds panel without errors. **Quarterly:** restore drill done and failed back; escrow custodians and vault password confirmed. **Each upgrade:** release notes read; window agreed; last backup off the host.

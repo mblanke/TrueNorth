@@ -138,6 +138,28 @@ def test_no_page_carries_host_level_operating_detail(spaces):
             assert not hit, f"{where}: {name}: {hit.group(0).strip()!r}: point to docs/runbooks instead"
 
 
+_BLOCK_START = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```|<!--|---\s*$)")
+_NOT_A_PARAGRAPH = re.compile(r"^(?:\s*(?:#{1,6}\s|\||```|<!--)|    |\t)")  # incl. an indented code block
+
+
+def test_paragraphs_are_not_hard_wrapped(spaces):
+    """The wiki viewer turns every newline into a line break, so a source line wrapped at 100 columns
+    shows as a ragged paragraph. One paragraph, one line."""
+    for s, p in pages(spaces):
+        previous, in_code = "", False
+        for line in p.body.splitlines():
+            if line.strip().startswith("```"):
+                in_code = not in_code
+                previous = line
+                continue
+            indented_code = line.startswith("    ") or line.startswith("\t")
+            if not in_code and line.strip() and not indented_code and not _BLOCK_START.match(line):
+                assert not (previous.strip() and not _NOT_A_PARAGRAPH.match(previous)), (
+                    f"{s.slug}/{p.slug}: a wrapped line: {line.strip()[:60]!r}"
+                )
+            previous = line
+
+
 def test_a_page_for_everyone_never_links_to_a_page_only_staff_can_open(spaces):
     staff = {s.slug for s in spaces if s.visibility == "staff"}
     for s, p in pages(spaces, "all"):
