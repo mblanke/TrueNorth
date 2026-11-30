@@ -5,7 +5,7 @@ tags: student,start
 
 # Student quick start
 
-Everything you need to take a class or a self-serve lab on TrueNorth Range. If you are an instructor, see [Running a class](wiki:instructors/running-a-class).
+Everything you need to take a class or a self-serve lab on TrueNorth Range. If you are an instructor, the **Running classes** space in **Help → Wiki** is yours.
 
 ## The path from sign-in to your first session
 

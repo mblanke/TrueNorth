@@ -227,7 +227,16 @@ How it loads:
   an archived space is left alone. If someone already uses a space's address (say `students`), the
   documentation goes to `students-docs` instead, and its links follow.
 - **Ids are fixed per tenant** (a name-based UUID of the tenant, the space and the page), so a second load
-  finds the same rows and cross-links between built-in pages resolve.
+  finds the same rows and cross-links between built-in pages resolve. A link never points into a space
+  someone deleted or archived, and a page whose parent someone deleted goes to the top level.
+- **It shows where you and the shipped text have parted.** `POST /wiki/docs/load` answers with counts and
+  `kept`: the pages someone edited that now differ from the shipped text (the button says how many). The
+  loader does not replace them; copy what you want from the repository's `content/wiki/`.
+- Inactive tenants are skipped. The spaces list **oldest first** (by name among equals), so a new install
+  shows *Start here* first and a space you add goes to the end.
+- **No host-level detail in the wiki.** Server paths, shell and installer commands, vault names and recovery
+  procedures stay in the repository's runbooks (`docs/runbooks/`, `docs/guides/`): every instructor and range
+  operator reads the staff spaces, and there is no administrator-only space.
 
 Writing or changing a page: see `content/wiki/README.md` (front matter, `wiki:<space>/<page>` links, the
 rules). `tests/api/test_wiki_content.py` fails if a link goes nowhere, a Student's space names a host, an

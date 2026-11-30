@@ -159,11 +159,11 @@ export class WikiHomeComponent implements OnInit {
     this.wiki.loadDocs().subscribe({
       next: r => {
         this.loadingDocs.set(false);
-        this.notify.success(
-          r.created || r.updated
-            ? `Built-in documentation loaded: ${r.created} new, ${r.updated} updated`
-            : 'The built-in documentation is already up to date',
-        );
+        const done = r.created || r.updated
+          ? `Built-in documentation loaded: ${r.created} new, ${r.updated} updated`
+          : 'The built-in documentation is already up to date';
+        const kept = r.kept?.length ? `. ${r.kept.length} page(s) you edited were kept as they are.` : '';
+        this.notify.success(done + kept);
         this.load();
       },
       error: err => {

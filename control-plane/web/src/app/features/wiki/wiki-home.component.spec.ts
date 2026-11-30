@@ -16,7 +16,7 @@ describe('WikiHomeComponent built-in documentation (#571)', () => {
     wiki = jasmine.createSpyObj('WikiApiService', ['listSpaces', 'search', 'createSpace', 'loadDocs']);
     notify = jasmine.createSpyObj('NotificationService', ['error', 'success']);
     wiki.listSpaces.and.returnValue(of([]));
-    wiki.loadDocs.and.returnValue(of({ created: 40, updated: 0, unchanged: 0, skipped: 0 }));
+    wiki.loadDocs.and.returnValue(of({ created: 40, updated: 0, unchanged: 0, skipped: 0, kept: [] }));
     TestBed.configureTestingModule({
       imports: [WikiHomeComponent],
       providers: [
@@ -55,10 +55,18 @@ describe('WikiHomeComponent built-in documentation (#571)', () => {
     expect(f.componentInstance.loadingDocs()).toBeFalse();
   });
 
+  it('says how many edited pages were kept', () => {
+    user.set({ sub: 's', id: 'a', email: 'e', display_name: 'n', role: 'admin' });
+    const f = create();
+    wiki.loadDocs.and.returnValue(of({ created: 0, updated: 2, unchanged: 30, skipped: 2, kept: ['students/faq', 'start-here/roles'] }));
+    f.componentInstance.loadDocs();
+    expect(notify.success).toHaveBeenCalledWith('Built-in documentation loaded: 0 new, 2 updated. 2 page(s) you edited were kept as they are.');
+  });
+
   it('says it is up to date when nothing changed, and reports a refusal', () => {
     user.set({ sub: 's', id: 'a', email: 'e', display_name: 'n', role: 'admin' });
     const f = create();
-    wiki.loadDocs.and.returnValue(of({ created: 0, updated: 0, unchanged: 40, skipped: 0 }));
+    wiki.loadDocs.and.returnValue(of({ created: 0, updated: 0, unchanged: 40, skipped: 0, kept: [] }));
     f.componentInstance.loadDocs();
     expect(notify.success).toHaveBeenCalledWith('The built-in documentation is already up to date');
     wiki.loadDocs.and.returnValue(throwError(() => ({ status: 404, error: { detail: 'This install carries no built-in documentation.' } })));

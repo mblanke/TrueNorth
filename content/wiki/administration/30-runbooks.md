@@ -7,7 +7,7 @@ tags: administration,runbooks,operations
 
 A runbook is a procedure for a task that must be done the same way every time, usually under pressure. These pages are short summaries: purpose, when to use it, the steps in order, and what to check afterwards. The full procedure, with every command, is in the repository file each page names. Read the full file before you act.
 
-All of them run on the TrueNorth server or from the installer checkout in `~/truenorth/install`. They assume the `dc` helper described in [Day to day](wiki:administration/day-to-day).
+These pages are for understanding and for knowing what to ask. Anything that runs on the TrueNorth server is done by the platform operator, with the commands in the repository files named below. See also [Day to day](wiki:administration/day-to-day).
 
 ## Which runbook
 
@@ -16,7 +16,7 @@ All of them run on the TrueNorth server or from the installer checkout in `~/tru
 | Set up or check backups; rebuild after losing the server; quarterly drill | [Backup and restore](wiki:administration/backup-and-restore) | `docs/runbooks/backup-restore.md` |
 | A new release is approved for this site; a rollback | [Upgrade](wiki:administration/upgrade) | `docs/runbooks/upgrade.md` |
 | A secret or signing key must be changed, or may have leaked | [Key rotation](wiki:administration/key-rotation) | `docs/runbooks/key-rotation.md` |
-| Someone lost their authenticator; the only administrator is locked out; Keycloak is down; the Rules of use block everyone | [Break-glass](wiki:administration/break-glass) | `docs/runbooks/break-glass.md` |
+| Someone lost their authenticator; the only administrator is locked out; Keycloak is down; the Rules of use block everyone | Sign-in recovery is a platform-operator procedure; there is no page for it here | `docs/runbooks/break-glass.md` |
 | Something is down or wrong and you are on the page | [Incident](wiki:administration/incident) | `docs/runbooks/incident.md` |
 | Rota, what pages, shift start, handover | [On-call](wiki:administration/on-call) | `docs/runbooks/on-call.md` |
 | Live vSphere tests from GitHub Actions need a runner | [Lab runner](wiki:administration/lab-runner) | `docs/runbooks/lab-runner.md` |
@@ -35,5 +35,5 @@ A separate document, `docs/guides/clean-room-install.md`, is the test of the ins
 
 - Take a backup before any step that touches a datastore, if PostgreSQL is still readable.
 - Change one thing at a time and record each action with its time.
-- Secrets (the vault password, the escrow private key, the sudo password) are held by the site's custodians. No runbook page here states them.
-- Stop a service with `dc stop <service>` or a process by its PID, never with a pattern kill.
+- Secrets are held by the site's custodians. No runbook page here states them.
+- Stop a service by name, or a process by its PID, never with a pattern kill.

@@ -14,8 +14,8 @@ Moodle is off unless the installer was run with `tn_moodle_enabled: true`. It ma
 
 ## Turn it on
 
-1. Set `tn_moodle_enabled: true` in `inventory/site.yml`.
-2. [Re-run the installer](wiki:administration/first-day).
+1. The platform operator sets `tn_moodle_enabled` to `true` in the site's installer settings.
+2. The platform operator re-runs the installer; see [Changing installer settings](wiki:administration/first-day).
 3. Open TCP 8443 wherever 443 is open (Moodle has its own address and port on purpose, so HTML authored in Moodle does not run where TrueNorth's sign-in lives).
 4. Publish a course to it; see [Moodle runbook](wiki:administration/moodle-runbook).
 
@@ -23,6 +23,6 @@ Nothing else on the first-day pages changes.
 
 ## Good to know
 
-- Nobody but the break-glass administrator logs in to Moodle directly; Students and staff arrive from TrueNorth through **Open in Moodle**.
+- Nobody but the platform operators logs in to Moodle directly; Students and staff arrive from TrueNorth through **Open in Moodle**.
 - Moodle is part of the nightly backup when it is installed.
 - Moodle results (completions and quiz grades) are pulled back into the Student's TrueNorth record.

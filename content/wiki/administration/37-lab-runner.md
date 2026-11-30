@@ -6,7 +6,7 @@ tags: administration,runbooks,lab-runner,ci
 
 # Runbook: lab runner (live vSphere tests)
 
-Full procedure: `docs/runbooks/lab-runner.md`.
+This is done on the server by the platform operator: see `docs/runbooks/lab-runner.md`.
 
 ## Purpose
 
@@ -23,16 +23,12 @@ This is a development and release-quality tool, not part of running classes. Use
 ## What it needs
 
 - **Network.** Outbound HTTPS only: to GitHub, to the package and container mirrors the workflow names, and to the vCenter. The runner needs no inbound port and no public address.
-- **Host.** A dedicated, rebuildable Linux VM on the lab management network (2 vCPU, 4 GB RAM, 30 GB disk), not a hypervisor host and not the platform host. Docker Engine, with the runner's user in the `docker` group.
+- **Host.** A dedicated, rebuildable Linux VM on the lab management network (2 vCPU, 4 GB RAM, 30 GB disk), not a hypervisor host and not the platform host. Docker Engine.
 - **Account.** A dedicated vCenter service account scoped to the lab cluster, datastore, content library and lab port groups, nothing else. Its credentials are held as repository secrets, never in this wiki or in the repository.
 
-## Steps
+## The phases
 
-1. In GitHub (repository admin rights), open the new self-hosted runner page and keep it open: it shows a one-hour registration token and the runner version to download.
-2. On the VM, as an unprivileged user, download the runner using the version and checksum shown on that page, verify the checksum, and register it with the label `truenorth-lab`.
-3. Install it as a service so it survives reboots, and confirm it shows **Idle** in the repository's runner list.
-4. Add the repository secrets the workflow lists (vCenter address, service account, datacenter, cluster, datastore, content library, SSL verification, the isolated lab port groups, the test template). The values come from the site's custodians.
-5. Run the workflow once by hand and read the job log for the readiness timings.
+In words, in order: a repository administrator opens the self-hosted runner page in GitHub, which gives a short-lived registration token; the operator registers the runner on the VM as an unprivileged user with the label `truenorth-lab` and sets it up to survive reboots; the repository secrets the workflow lists are added (the values come from the site's custodians); and the workflow is run once by hand and its log read for the readiness timings.
 
 ## Operating notes
 

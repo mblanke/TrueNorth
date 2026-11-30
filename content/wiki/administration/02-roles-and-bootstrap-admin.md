@@ -52,7 +52,7 @@ The installer created one account, the **bootstrap administrator**, from `tn_boo
 | AD on, `tn_keycloak_local_admin: false` | An AD account (the local account is disabled) | That account's domain password; there is then no sign-in that works without the directory |
 | No AD | A local Keycloak account | The same `bootstrap_admin_password` |
 
-With the first setup, this is the **break-glass** account: it still works when AD, the bind account or LDAPS is down. See [Break-glass](wiki:administration/break-glass).
+With the first setup, this is the **break-glass** account: it still works when AD, the bind account or LDAPS is down. Its recovery is in the platform operators' break-glass runbook in the repository (`docs/runbooks/break-glass.md`).
 
 ### Steps
 

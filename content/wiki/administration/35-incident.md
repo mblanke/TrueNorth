@@ -6,7 +6,7 @@ tags: administration,runbooks,incident
 
 # Runbook: incident response
 
-Full procedure: `docs/runbooks/incident.md`. Alert-specific steps are in `docs/operations.md`, "Alert Response Procedures".
+This is done by the platform operator on the server: see `docs/runbooks/incident.md`. Alert-specific steps are in `docs/operations.md`, "Alert Response Procedures".
 
 ## Purpose
 
@@ -25,17 +25,8 @@ When in doubt, pick the higher severity and lower it later.
 ## The first 15 minutes
 
 1. **Acknowledge** and open an incident record (date, severity, incident commander = you).
-2. **Look, do not fix yet** (use the `dc` helper from [Day to day](wiki:administration/day-to-day)):
-
-   ```bash
-   dc ps                                     # anything restarting/unhealthy?
-   curl -fsS https://<your-site>/api/health/deep # per-dependency status
-   dc logs --since 30m api worker-provision worker-scenario | tail -200
-   df -h /srv/truenorth                      # full data disk is a common root cause
-   journalctl -t truenorth-backup --since -2d
-   ```
-
-3. **Stabilise** with the smallest reversible action (restart one service, take the edge out of the pool with `dc stop nginx`). Write every action and its time in the record.
+2. **Look, do not fix yet.** In the app, read **System Health** and the audit log. The platform operator checks, on the server, whether any service is restarting or unhealthy, the per-dependency health, the recent logs of the API and workers, the data disk (a full disk is a common root cause) and the backup log.
+3. **Stabilise** with the smallest reversible action (restart one service, or take the front end out of the pool). Write every action and its time in the record.
 4. **Protect data before risky actions.** Before anything that touches a datastore, take a backup if PostgreSQL is still readable.
 5. **Communicate** ([On-call](wiki:administration/on-call)).
 
@@ -43,7 +34,7 @@ When in doubt, pick the higher severity and lower it later.
 
 | Situation | Action |
 |---|---|
-| Data loss or corruption | Stop the writers (`dc stop api worker-provision worker-scenario worker-telemetry`), pick the last good backup, restore ([Backup and restore](wiki:administration/backup-and-restore)). State the data-loss window in the record. |
+| Data loss or corruption | Stop the writers, pick the last good backup, restore ([Backup and restore](wiki:administration/backup-and-restore)). State the data-loss window in the record. |
 | Bad release | Code rollback first; data rollback only if a migration damaged data ([Upgrade](wiki:administration/upgrade)) |
 | Secret exposed | SEV1. Rotate ([Key rotation](wiki:administration/key-rotation)), check documents and backups for copies, record who could have seen it |
 | Stuck jobs or inconsistent state | The lease procedure in [Templates and ranges in operation](wiki:administration/templates-and-ranges-in-operation) |

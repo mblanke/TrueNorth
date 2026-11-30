@@ -27841,6 +27841,14 @@
             "title": "Created",
             "type": "integer"
           },
+          "kept": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Kept",
+            "type": "array"
+          },
           "skipped": {
             "title": "Skipped",
             "type": "integer"

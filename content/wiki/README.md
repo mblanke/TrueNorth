@@ -44,4 +44,9 @@ backticks (for example `docs/runbooks/backup-restore.md`) when the full procedur
   environment-variable or vault names, and no credentials. The test checks this.
 - No page states a password, key, token or any real credential, for a range or anything else.
   Say where a person gets theirs.
+- **No host-level operating detail**, in any space: no server paths, shell or installer commands, vault
+  or inventory names, no break-glass or recovery procedure. Every instructor and range operator can read
+  the staff spaces (there is no administrator-only space), and the platform operators' runbooks live in the
+  repository (`docs/runbooks/`, `docs/guides/`). Say what the operator does in words and point there.
+- A page for everyone (`visibility: all`) never links to a staff space: the reader would get an error.
 - Keep a page to one job. Short sections, numbered steps for procedures, tables for lists.

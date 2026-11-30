@@ -14,7 +14,7 @@ Every night (02:00 UTC) TrueNorth checks Keycloak's view of AD. It deactivates T
 
 1. **Dry run.** The installer starts in dry run (`tn_ad_status_sync_dry_run: true`). Runs record who they *would* deactivate and change nothing. Press **Dry run now** to see a result straight away, then read the results each morning for a few nights (at least three is the recommended minimum; the number is your decision).
 2. **Check every name** in the table. Expect only people who really left, or an unused local account. A name you did not expect usually means the AD mapping is wrong (wrong OU, a renamed account): fix the directory first.
-3. **Enable it.** Set `tn_ad_status_sync_dry_run: false` in `inventory/site.yml` and [re-run the installer](wiki:administration/first-day). Nothing happens at once: the next night's run is the first one that applies changes.
+3. **Enable it.** Ask the platform operator to set `tn_ad_status_sync_dry_run` to `false` in the site's installer settings; see [Changing installer settings](wiki:administration/first-day). Nothing happens at once: the next night's run is the first one that applies changes.
 
 ## Safety rules built in
 

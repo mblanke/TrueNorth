@@ -30,6 +30,7 @@ import os
 import re
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -86,12 +87,16 @@ class Counts:
     updated: int = 0
     unchanged: int = 0
     skipped: int = 0  # a person's edit, deletion or archive, or a slug a person already uses
+    # "space/page" of each page a person edited that no longer matches the shipped text, so an
+    # administrator can see where the built-in pages and their wiki have parted.
+    kept: list[str] = field(default_factory=list)
 
     def add(self, other: Counts) -> None:
         self.created += other.created
         self.updated += other.updated
         self.unchanged += other.unchanged
         self.skipped += other.skipped
+        self.kept += other.kept
 
 
 def content_dir() -> Path | None:
@@ -106,7 +111,7 @@ def content_dir() -> Path | None:
 
 def _yaml(path: Path) -> dict:
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = yaml.safe_load(path.read_text(encoding="utf-8").replace("\r\n", "\n")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise DocsError(f"{path}: {exc}") from exc
     if not isinstance(data, dict):
@@ -115,7 +120,7 @@ def _yaml(path: Path) -> dict:
 
 
 def _page(path: Path, space: str) -> DocPage:
-    raw = path.read_text(encoding="utf-8")
+    raw = path.read_text(encoding="utf-8").replace("\r\n", "\n")  # a Windows checkout must not disable the load
     m = FRONT.match(raw)
     if not m:
         raise DocsError(f"{path}: no front matter")
@@ -237,7 +242,8 @@ def _resolve_space(db: Session, tenant_id: uuid.UUID, doc: DocSpace) -> tuple[Wi
     for slug in (doc.slug, f"{doc.slug}-docs"):
         taken = (
             db.query(WikiSpace.id)
-            .filter(WikiSpace.tenant_id == tenant_id, WikiSpace.slug == slug, WikiSpace.deleted_at.is_(None))
+            # deleted ones too: the unique (tenant, slug) constraint counts them
+            .filter(WikiSpace.tenant_id == tenant_id, WikiSpace.slug == slug)
             .first()
         )
         if taken is None:
@@ -288,21 +294,27 @@ def seed_tenant(db: Session, tenant_id: uuid.UUID, spaces: list[DocSpace] | None
                 icon=doc.icon,
                 visibility=doc.visibility,
                 created_by=LOADER,
+                # In the order the content lists them: the spaces are listed oldest first
+                created_at=datetime.now(UTC) + timedelta(milliseconds=doc.order),
             )
             db.add(row)
             db.flush()
         placed[doc.slug] = row
-        if row is not None:
-            slugs[doc.slug] = row.slug
+        if row is not None and row.deleted_at is None and not row.is_archived:
+            slugs[doc.slug] = row.slug  # links never point into a space a person deleted or archived
 
     rewrite = _link_rewriter(tenant_id, slugs)
+    wanted = [page_id(tenant_id, d.slug, p.slug) for d in spaces for p in d.pages]
+    known = {  # one query for the tenant's built-in pages (deleted ones too), not one per page
+        r.id: r for r in db.query(WikiPage).filter(WikiPage.tenant_id == tenant_id, WikiPage.id.in_(wanted)).all()
+    }
     for doc in spaces:
         space = placed[doc.slug]
         if space is None or space.deleted_at is not None or space.is_archived:
             counts.skipped += len(doc.pages)
             continue
         for page in _parents_first(doc.pages):
-            counts.add(_seed_page(db, tenant_id, space, doc, page, rewrite))
+            counts.add(_seed_page(db, tenant_id, space, doc, page, rewrite, known))
     return counts
 
 
@@ -315,11 +327,22 @@ def _parents_first(pages: list[DocPage]) -> list[DocPage]:
     return sorted(pages, key=lambda p: (depth(p), p.order, p.slug))
 
 
-def _seed_page(db: Session, tenant_id: uuid.UUID, space: WikiSpace, doc: DocSpace, page: DocPage, rewrite) -> Counts:
+def _seed_page(
+    db: Session,
+    tenant_id: uuid.UUID,
+    space: WikiSpace,
+    doc: DocSpace,
+    page: DocPage,
+    rewrite,
+    known: dict[uuid.UUID, WikiPage],
+) -> Counts:
     pid = page_id(tenant_id, doc.slug, page.slug)
     parent_id = page_id(tenant_id, doc.slug, page.parent) if page.parent else None
+    parent_row = known.get(parent_id) if parent_id else None
+    if parent_row is not None and parent_row.deleted_at is not None:
+        parent_id = None  # a parent a person deleted: the page goes to the top level, not into a hole
     body = rewrite(page.body)
-    row = db.query(WikiPage).filter(WikiPage.id == pid, WikiPage.tenant_id == tenant_id).first()  # deleted too
+    row = known.get(pid)  # deleted ones included: a person's deletion is respected
     if row is None:
         row = WikiPage(
             id=pid,
@@ -338,10 +361,14 @@ def _seed_page(db: Session, tenant_id: uuid.UUID, space: WikiSpace, doc: DocSpac
         )
         db.add(row)
         db.flush()
+        known[pid] = row
         _revision(db, row)
         return Counts(created=1)
-    if row.deleted_at is not None or row.last_editor_id != LOADER:
-        return Counts(skipped=1)  # a person deleted it, or has edited it: theirs now
+    if row.deleted_at is not None:
+        return Counts(skipped=1)  # a person deleted it: it stays deleted
+    if row.last_editor_id != LOADER:  # a person has edited it: theirs now
+        parted = (row.title, row.body, row.tags) != (page.title, body, page.tags)
+        return Counts(skipped=1, kept=[f"{doc.slug}/{page.slug}"] if parted else [])
     if (row.title, row.body, row.tags, row.parent_id, row.ordinal) == (
         page.title,
         body,
@@ -393,16 +420,20 @@ def seed_all_tenants(db: Session) -> Counts:
     if not spaces:
         logger.warning("No built-in wiki documentation found; set TN_WIKI_DOCS_DIR or check the image")
         return total
-    for (tenant_id,) in db.query(Tenant.id).all():
+    for (tenant_id,) in db.query(Tenant.id).filter(Tenant.is_active.is_(True)).all():
         try:
             total.add(seed_tenant(db, tenant_id, spaces))
             db.commit()
-        except IntegrityError:  # another worker won a race the lock did not cover (SQLite, a rename)
+        except IntegrityError:  # a race the lock did not cover (SQLite), or a clash this load could not foresee
             db.rollback()
-            logger.info("Wiki documentation for tenant %s was loaded by another worker", tenant_id)
+            logger.warning(
+                "Wiki documentation for tenant %s hit a conflict and was not loaded", tenant_id, exc_info=True
+            )
         except Exception:  # noqa: BLE001 — one tenant must not stop the rest, or the API starting
             db.rollback()
             logger.warning("Could not load the wiki documentation for tenant %s", tenant_id, exc_info=True)
     if total.created or total.updated:
         logger.info("Wiki documentation: %s created, %s updated", total.created, total.updated)
+    if total.kept:
+        logger.info("Wiki documentation: %s edited page(s) differ from the shipped text and were kept", len(total.kept))
     return total

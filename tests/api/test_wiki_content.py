@@ -31,6 +31,16 @@ ENV_NAME = re.compile(r"\b[A-Z][A-Z0-9]{1,}_[A-Z0-9_]{2,}\b")
 # example.* names are placeholders (RFC 2606), not hosts
 HOSTNAME = re.compile(r"\b(?:TN-[A-Z]+\d+|esx\d{2}|(?!example\.)[a-z0-9-]+\.(?:local|internal|corp|lan|mil)\b)", re.I)
 URL = re.compile(r"https?://[^\s)\]]+")
+# Host-level material belongs in the repository's runbooks, which the platform's operators hold: this wiki is
+# read by every instructor and range operator, and has no administrator-only space.
+SERVER_PATH = re.compile(r"(?:^|[\s`(=])/(?:srv|etc|opt|var|root|home|usr|run|tmp)(?:/|\b)", re.M)
+HOST_COMMAND = re.compile(
+    r"ansible-playbook|ansible-vault|--ask-vault|--vault|\bsudo\b|docker compose|docker exec|\bpsql\b|\bopenssl\b|"
+    r"scripts/(?:backup|restore)|\bsystemctl\b|\bcrontab\b"
+)
+INSTALLER_FILE = re.compile(
+    r"vault_[a-z0-9_]+|inventory/|site\.yml|backup\.env|\.env\.production|breakglass-|AD_STATUS_SYNC_BREAK_GLASS"
+)
 PEOPLE_TERMS = re.compile(r"(?i)\b(?:learners?|members?)\b")
 # Where "member" is not a Student: staff members, and the Teams screen's own labels and role name.
 MEMBER_OK = re.compile(r"(?i)staff members?|\*\*Max Members\*\*|`member`|Team membership")
@@ -113,6 +123,26 @@ def test_no_page_states_a_credential_a_key_or_a_real_address(spaces, kind):
         assert not SEALED.search(p.body), f"{where}: a sealed secret or key"
         assert not CREDENTIAL.search(p.body), f"{where}: a credential: {CREDENTIAL.search(p.body).group(0)}"
         assert not HOSTNAME.search(p.body), f"{where}: a hostname"
+
+
+def test_no_page_carries_host_level_operating_detail(spaces):
+    """Server paths, shell and installer commands, vault names: those live in docs/runbooks, not the wiki."""
+    for s, p in pages(spaces):
+        where = f"{s.slug}/{p.slug}"
+        for name, rx in (
+            ("a server path", SERVER_PATH),
+            ("a host command", HOST_COMMAND),
+            ("an installer or vault name", INSTALLER_FILE),
+        ):
+            hit = rx.search(p.body)
+            assert not hit, f"{where}: {name}: {hit.group(0).strip()!r}: point to docs/runbooks instead"
+
+
+def test_a_page_for_everyone_never_links_to_a_page_only_staff_can_open(spaces):
+    staff = {s.slug for s in spaces if s.visibility == "staff"}
+    for s, p in pages(spaces, "all"):
+        for target_space, _page, _anchor in wiki_seed.LINK.findall(p.body):
+            assert target_space not in staff, f"{s.slug}/{p.slug} links to wiki:{target_space}: a Student gets an error"
 
 
 def test_nobody_is_called_a_member_or_a_learner(spaces):

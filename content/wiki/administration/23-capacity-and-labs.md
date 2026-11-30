@@ -37,4 +37,4 @@ For who used what, and what it cost, see [Usage and cost](wiki:administration/us
 
 ## Disk on the TrueNorth server
 
-Keep `/srv/truenorth` below 80 percent. When it grows: check what grew with `sudo du -xsh /srv/truenorth/* | sort -rh | head`; lower `tn_backup_max_total_gb` or copy old pre-upgrade backups off and remove them; remove Docker images of releases no longer installed with `docker image prune` (never with `-a` while the stack is stopped, since that would remove the running release's images). If it stays high, grow the VM's disk.
+Keep the TrueNorth data disk below 80 percent. When it grows, the platform operator finds what grew, lowers `tn_backup_max_total_gb` (set in the site's installer settings) or copies old pre-upgrade backups off and removes them, and removes the images of releases no longer installed. If it stays high, the VM's disk is grown. This is done on the server by the platform operator: see `docs/runbooks/backup-restore.md` and `docs/runbooks/upgrade.md`.

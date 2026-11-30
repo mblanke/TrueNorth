@@ -24,11 +24,11 @@ Instructors, range operators and administrators have more: they build content, r
 | You are | Start with |
 |---|---|
 | A **Student** (you take classes and labs) | [Signing in](wiki:start-here/signing-in), then [Student quick start](wiki:students/quick-start) |
-| An **instructor** (you run classes and exercises) | [Running a class](wiki:instructors/running-a-class) |
-| A **range operator** (you look after the ranges and their hosts) | [Finding your way](wiki:start-here/finding-your-way), then the pages in the administration space |
+| An **instructor** (you run classes and exercises) | In **Help → Wiki**, the space **Running classes**, starting with *Running a class* (staff only: it is not listed for Students) |
+| A **range operator** (you look after the ranges and their hosts) | [Finding your way](wiki:start-here/finding-your-way), then the staff spaces **Administration and operations** and **Ranges, exercises and content** in **Help → Wiki** |
 | An **observer** (you read, you do not change anything) | [Finding your way](wiki:start-here/finding-your-way) and [Roles](wiki:start-here/roles) |
-| An **administrator** | [Your first day as an administrator](wiki:administration/first-day) |
-| Writing courses or scenarios | [Authoring overview](wiki:authoring/overview) |
+| An **administrator** | In **Help → Wiki**, the staff space **Administration and operations**, starting with *Your first day* |
+| Writing courses or scenarios | In **Help → Wiki**, the staff space **Ranges, exercises and content**, starting with *Overview* |
 
 ## Before you begin
 

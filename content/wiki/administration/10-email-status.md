@@ -15,9 +15,9 @@ Email is **optional**. Without it TrueNorth still works, but sends nothing:
 
 ## How it is configured
 
-The relay is set by installer variables: `tn_smtp_host`, `tn_smtp_port` (587), `tn_smtp_security` (`starttls`, `tls` or `none`), `tn_smtp_username`, `tn_smtp_from_address`, and the relay password in the vault (`vault_smtp_password`, held by the site's custodians). An empty host means email is off. On a site installed from the install guide, SMTP is parked: `tn_smtp_host` is deliberately left unset.
+The relay is set by installer variables: `tn_smtp_host`, `tn_smtp_port` (587), `tn_smtp_security` (`starttls`, `tls` or `none`), `tn_smtp_username`, `tn_smtp_from_address`, and the relay password (held by the site's custodians). An empty host means email is off. On a site installed from the install guide, SMTP is parked: `tn_smtp_host` is deliberately left unset.
 
-To turn it on, put the `tn_smtp_*` variables in `inventory/site.yml` and [re-run the installer](wiki:administration/first-day). It re-renders the API's environment and brings the API back up with the relay configured, and the banner goes away.
+To turn it on, the platform operator sets the `tn_smtp_*` variables in the site's installer settings and re-runs the installer (see [Changing installer settings](wiki:administration/first-day)). It re-renders the API's environment and brings the API back up with the relay configured, and the banner goes away.
 
 ## The banner
 

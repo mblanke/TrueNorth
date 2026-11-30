@@ -17,6 +17,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import wiki_seed
@@ -34,6 +35,8 @@ class WikiDocsLoadOut(BaseModel):
     updated: int
     unchanged: int
     skipped: int
+    # "space/page" of edited pages that differ from the shipped text: kept as edited, listed so you can see them
+    kept: list[str] = []
 
 
 @router.post("/docs/load", response_model=WikiDocsLoadOut)
@@ -48,7 +51,14 @@ def load_docs(
         raise HTTPException(500, "The built-in documentation is malformed; see the API log.") from exc
     if not spaces:
         raise HTTPException(404, "This install carries no built-in documentation.")
-    counts = wiki_seed.seed_tenant(db, tenant_uuid(user), spaces)
+    try:
+        counts = wiki_seed.seed_tenant(db, tenant_uuid(user), spaces)
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            409, "Another load is running, or a space clashes with an existing one. Try again."
+        ) from exc
     db.add(
         AuditLog(
             user_id=uuid.UUID(user.id),
@@ -59,5 +69,9 @@ def load_docs(
     )
     db.commit()
     return WikiDocsLoadOut(
-        created=counts.created, updated=counts.updated, unchanged=counts.unchanged, skipped=counts.skipped
+        created=counts.created,
+        updated=counts.updated,
+        unchanged=counts.unchanged,
+        skipped=counts.skipped,
+        kept=counts.kept[:200],
     )

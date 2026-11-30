@@ -148,6 +148,21 @@ class TestLoading:
         with acting_as(staff):
             assert {s["slug"] for s in client.get("/wiki/spaces").json()} == {"guide", "ops"}
 
+    def test_the_spaces_list_in_the_order_the_content_gives_them_not_alphabetically(self, client, db_session, docs):
+        seed(db_session, docs)
+        admin = _person(db_session, UserRole.admin)
+        with acting_as(admin):
+            assert [s["slug"] for s in client.get("/wiki/spaces").json()] == ["guide", "ops"]
+        plain = {"pages": {"01-a": ({"title": "A"}, "text " * 20)}}
+        write_docs(docs, {"zebra": plain, "alpha": plain})  # a listing that disagrees with the alphabet
+        other = uuid.UUID("00000000-0000-0000-0000-0000000000ee")
+        db_session.add(Tenant(id=other, name="third", slug="third"))
+        db_session.commit()
+        seed(db_session, docs, other)
+        third = _person(db_session, UserRole.admin, "00000000-0000-0000-0000-0000000000ee")
+        with acting_as(third):
+            assert [s["slug"] for s in client.get("/wiki/spaces").json()] == ["zebra", "alpha"]
+
     def test_the_loader_is_the_author_and_the_history_says_so(self, db_session, docs):
         seed(db_session, docs)
         page = db_session.get(WikiPage, wiki_seed.page_id(DEV, "guide", "welcome"))
@@ -305,6 +320,131 @@ class TestNeverTakesAwayAPersonsWork:
         assert db_session.get(WikiPage, pid).body == "Their words.\n"
 
 
+class TestReviewFindings:
+    """The adversarial review of #571: each of these was a real gap."""
+
+    def test_a_windows_checkout_with_crlf_line_endings_still_loads(self, db_session, docs):
+        for path in docs.rglob("*"):
+            if path.suffix in (".md", ".yaml"):
+                path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        assert seed(db_session, docs).created == 3
+
+    def test_a_soft_deleted_space_still_counts_as_a_taken_slug(self, db_session, docs):
+        gone = WikiSpace(tenant_id=DEV, name="Old", slug="guide", created_by=uuid.uuid4())
+        db_session.add(gone)
+        db_session.commit()
+        gone.soft_delete()
+        db_session.commit()
+        counts = seed(db_session, docs)  # the unique (tenant, slug) constraint counts deleted rows
+        assert counts.created == 3
+        assert db_session.get(WikiSpace, wiki_seed.space_id(DEV, "guide")).slug == "guide-docs"
+
+    def test_links_never_point_into_a_space_a_person_deleted_or_archived(self, db_session, docs):
+        seed(db_session, docs)
+        db_session.get(WikiSpace, wiki_seed.space_id(DEV, "ops")).soft_delete()
+        db_session.get(WikiSpace, wiki_seed.space_id(DEV, "guide")).is_archived = True
+        db_session.commit()
+        db_session.query(WikiPage).filter(WikiPage.tenant_id == DEV).update({"last_editor_id": wiki_seed.LOADER})
+        db_session.commit()
+        write_docs(
+            docs,
+            {
+                **SPEC,
+                "guide": {
+                    **SPEC["guide"],
+                    "pages": {
+                        **SPEC["guide"]["pages"],
+                        "03-new": ({"title": "New"}, "See [ops](wiki:ops/runbook) and [back](wiki:guide/welcome).\n"),
+                    },
+                },
+            },
+        )
+        seed(db_session, docs)  # the archived space is skipped, so nothing is rewritten into it
+        text = " ".join(p.body for p in db_session.query(WikiPage).filter(WikiPage.tenant_id == DEV))
+        assert "wiki:" not in text
+
+    def test_a_child_whose_parent_a_person_deleted_goes_to_the_top_level(self, client, db_session, docs):
+        seed(db_session, docs)
+        editor = _person(db_session, UserRole.instructor)
+        with acting_as(editor):
+            assert client.delete(f"/wiki/pages/{wiki_seed.page_id(DEV, 'guide', 'welcome')}").status_code == 204
+        new = {
+            **SPEC,
+            "guide": {
+                **SPEC["guide"],
+                "pages": {**SPEC["guide"]["pages"], "03-more": ({"title": "More", "parent": "welcome"}, "More.\n")},
+            },
+        }
+        write_docs(docs, new)
+        seed(db_session, docs)
+        more = db_session.get(WikiPage, wiki_seed.page_id(DEV, "guide", "more"))
+        assert more is not None and more.parent_id is None
+
+    def test_an_inactive_tenant_is_not_loaded(self, db_session, docs, monkeypatch):
+        db_session.add(Tenant(id=OTHER, name="dormant", slug="dormant", is_active=False))
+        db_session.commit()
+        monkeypatch.setenv("TN_WIKI_DOCS_DIR", str(docs))
+        wiki_seed.seed_all_tenants(db_session)
+        assert db_session.query(WikiPage).filter(WikiPage.tenant_id == OTHER).count() == 0
+        assert db_session.query(WikiPage).filter(WikiPage.tenant_id == DEV).count() == 3
+
+    def test_a_repeat_load_reads_the_pages_in_one_query_not_one_per_page(self, db_session, docs):
+        from sqlalchemy import event
+
+        seed(db_session, docs)
+        selects: list[str] = []
+
+        def count(conn, cursor, statement, *a):
+            if statement.lstrip().upper().startswith("SELECT") and "FROM wiki_pages" in statement:
+                selects.append(statement)
+
+        event.listen(db_session.get_bind(), "before_cursor_execute", count)
+        try:
+            seed(db_session, docs)
+        finally:
+            event.remove(db_session.get_bind(), "before_cursor_execute", count)
+        assert len(selects) <= 2, len(selects)
+
+    def test_the_pages_that_were_edited_and_now_differ_from_the_shipped_text_are_listed(self, client, db_session, docs):
+        seed(db_session, docs)
+        editor = _person(db_session, UserRole.instructor)
+        pid = wiki_seed.page_id(DEV, "guide", "checklist")
+        with acting_as(editor):
+            client.put(f"/wiki/pages/{pid}", json={"base_revision": 1, "body": "Ours.\n"})
+        counts = seed(db_session, docs)
+        assert counts.skipped == 1 and counts.kept == ["guide/checklist"]
+
+    def test_an_edited_page_that_still_matches_the_shipped_text_is_not_listed(self, client, db_session, docs):
+        seed(db_session, docs)
+        editor = _person(db_session, UserRole.instructor)
+        pid = wiki_seed.page_id(DEV, "guide", "checklist")
+        with acting_as(editor):  # changed, then changed back to the very same words
+            page = client.get(f"/wiki/pages/{pid}").json()
+            r = client.put(f"/wiki/pages/{pid}", json={"base_revision": 1, "body": "Something else.\n"})
+            assert r.status_code == 200
+            r = client.put(f"/wiki/pages/{pid}", json={"base_revision": 2, "body": page["body"]})
+            assert r.status_code == 200
+        counts = seed(db_session, docs)
+        assert counts.skipped == 1 and counts.kept == []
+
+    def test_the_endpoint_lists_them_and_answers_409_when_the_load_conflicts(
+        self, client, db_session, docs, monkeypatch
+    ):
+        monkeypatch.setenv("TN_WIKI_DOCS_DIR", str(docs))
+        admin = _person(db_session, UserRole.admin)
+        with acting_as(admin):
+            client.post("/wiki/docs/load")
+            pid = wiki_seed.page_id(DEV, "guide", "checklist")
+            client.put(f"/wiki/pages/{pid}", json={"base_revision": 1, "body": "Ours.\n"})
+            assert client.post("/wiki/docs/load").json()["kept"] == ["guide/checklist"]
+
+            def conflict(*a, **k):
+                raise IntegrityError("insert", {}, Exception("race"))
+
+            monkeypatch.setattr(wiki_seed, "seed_tenant", conflict)
+            assert client.post("/wiki/docs/load").status_code == 409
+
+
 class TestStartup:
     def test_one_tenant_failing_does_not_stop_the_rest_or_the_api_starting(self, db_session, docs, monkeypatch):
         db_session.add(Tenant(id=OTHER, name="other", slug="other"))
@@ -381,8 +521,14 @@ class TestLoadEndpoint:
         with acting_as(admin):
             first = client.post("/wiki/docs/load")
             assert first.status_code == 200, first.text
-            assert first.json() == {"created": 3, "updated": 0, "unchanged": 0, "skipped": 0}
-            assert client.post("/wiki/docs/load").json() == {"created": 0, "updated": 0, "unchanged": 3, "skipped": 0}
+            assert first.json() == {"created": 3, "updated": 0, "unchanged": 0, "skipped": 0, "kept": []}
+            assert client.post("/wiki/docs/load").json() == {
+                "created": 0,
+                "updated": 0,
+                "unchanged": 3,
+                "skipped": 0,
+                "kept": [],
+            }
         assert db_session.query(WikiPage).filter(WikiPage.tenant_id == DEV).count() == 3
         assert db_session.query(WikiPage).filter(WikiPage.tenant_id == OTHER).count() == 0
 

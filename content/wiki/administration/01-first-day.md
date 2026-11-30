@@ -39,15 +39,8 @@ Start with the first page: check who is the platform administrator before anythi
 
 Some steps are marked **API only**. You do them with a bearer token; see [API-only steps](wiki:administration/api-only-steps). They are all collected in [Known gaps](wiki:administration/known-gaps).
 
-## Re-run the installer
+## Changing installer settings
 
-Several settings are installer variables in the site inventory (`inventory/site.yml`, created by the installer). To change one, edit it there and re-run the installer from `~/truenorth/install` on the TrueNorth server, always with `-i inventory/site.yml`:
+Several settings are installer settings of the site (names that start `tn_`). They are changed in the site's installer settings by the platform operator, who then re-runs the installer on the TrueNorth server; the change is live when that finishes. The password and key material the installer needs are held by the site's custodians; this wiki does not hold them.
 
-```bash
-cd ~/truenorth/install
-ansible-playbook -i inventory/site.yml site.yml -K --ask-vault-pass
-```
-
-`-K` asks for the `tnadmin` sudo password and `--ask-vault-pass` for the vault password. Both come from the site's custodians; this wiki does not hold them. Add `--check` first for a dry run. The re-run re-renders the API's environment file and brings the stack back up, so the change is live when it finishes.
-
-The full list of installer variables is in `install/README.md` in the repository.
+This is done on the server by the platform operator: see `docs/guides/06-operations-runbook.md`. The full list of installer settings is in `install/README.md` in the repository.

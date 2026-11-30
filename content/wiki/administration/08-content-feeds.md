@@ -8,7 +8,7 @@ tags: administration,first-day,feeds,content
 
 The feeds flag golden templates **stale** when a new release, an end-of-life date or a known-exploited vulnerability affects them. The flag flows down: golden image, then the range templates using it, scenarios, modules and courses. Flags appear on **Calendar → Content**, where **Mark reviewed** clears one.
 
-The mode is set by `tn_feeds_mode`. It is **off** unless the site inventory sets it, so check the value in your site's `inventory/site.yml` before assuming either.
+The mode is set by `tn_feeds_mode`. It is **off** unless the site's installer settings set it, so check the value on **Calendar → Content → Feeds** (below) before assuming either.
 
 | `tn_feeds_mode` | What happens |
 |---|---|
@@ -16,9 +16,9 @@ The mode is set by `tn_feeds_mode`. It is **off** unless the site inventory sets
 | `online` | The worker with internet egress pulls endoflife.date, CISA KEV and the NVD daily at 04:10 UTC. Requests are GETs that name public products and carry no site data. |
 | `bundle` | Air-gapped: the platform administrator imports a signed feed bundle. Set its public key in `tn_feeds_bundle_public_key`. |
 
-Optional settings for `online`: `tn_feeds_http_proxy` (the site proxy), `tn_feeds_nvd_api_key` (raises the NVD rate limit; the key lives in the vault as `vault_feeds_nvd_api_key`) and `tn_feeds_nvd_min_cvss` (default 9.0).
+Optional settings for `online`: `tn_feeds_http_proxy` (the site proxy), `tn_feeds_nvd_api_key` (raises the NVD rate limit; the key is held by the site's custodians, not in this wiki) and `tn_feeds_nvd_min_cvss` (default 9.0).
 
-Change the mode in `inventory/site.yml` and [re-run the installer](wiki:administration/first-day).
+These are changed in the site's installer settings by the platform operator; see [Changing installer settings](wiki:administration/first-day).
 
 ## Check it
 

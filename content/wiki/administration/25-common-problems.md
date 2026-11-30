@@ -14,9 +14,9 @@ Check the matching row, then read the linked page. First-day problems are in [Fi
 |---|---|---|
 | The site opens as an empty page; sign-in says `invalid_redirect_uri` | Opened by IP address | Always use `https://<your-site>/`; the workstation must resolve it |
 | An AD user cannot sign in | Account disabled, not in the users OU, in a group only through a nested group, or its email is also a local account's | Check AD; Keycloak refuses an email collision |
-| Someone lost their authenticator | none | [Break-glass](wiki:administration/break-glass), "Reset the second factor" |
-| Everyone is stuck on the Rules of use page | A text nobody can agree to | [Break-glass](wiki:administration/break-glass), "Rules of use" |
-| `BreakGlassAccountUsed` fires | Someone signed in with the local break-glass account | Expected only during planned recovery; otherwise an incident ([Incident](wiki:administration/incident)) |
+| Someone lost their authenticator | none | Ask the platform operators (see the break-glass runbook in the repository, `docs/runbooks/break-glass.md`) |
+| Everyone is stuck on the Rules of use page | A text nobody can agree to | Ask the platform operators (see the break-glass runbook in the repository, `docs/runbooks/break-glass.md`) |
+| `BreakGlassAccountUsed` fires | Someone signed in with the local recovery account | Expected only during planned recovery; otherwise an incident ([Incident](wiki:administration/incident)) |
 
 ## Ranges and templates
 

@@ -22453,6 +22453,11 @@ export interface components {
         WikiDocsLoadOut: {
             /** Created */
             created: number;
+            /**
+             * Kept
+             * @default []
+             */
+            kept?: string[];
             /** Skipped */
             skipped: number;
             /** Unchanged */

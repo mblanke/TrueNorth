@@ -6,7 +6,7 @@ tags: administration,runbooks,acceptance,staging
 
 # Runbook: post-install acceptance (staging)
 
-Full procedure: `docs/runbooks/staging-acceptance.md`.
+This is done on the server by the platform operator: see `docs/runbooks/staging-acceptance.md`.
 
 ## Purpose
 
@@ -14,20 +14,11 @@ Prove that each module's key flow works end to end on an **installed host**. The
 
 ## When to use it
 
-After an install or upgrade, to show the host works. It is run by the operator, who needs only their own sudo password on the host (and the vault password for the playbook); nobody else needs the Keycloak administrator's password.
+After an install or upgrade, to show the host works. The platform operator runs it with their own host access; nobody else needs the Keycloak administrator's password.
 
-## Run it
+## How it runs, in words
 
-From the installer checkout on the control machine:
-
-```bash
-cd install
-ansible-playbook -i inventory/staging.yml playbooks/acceptance.yml -K --ask-vault-pass
-```
-
-The playbook runs the suite in a one-off API container as the bootstrap administrator, keeps the reports on the host (a text table and a JSON copy, readable by the operator without sudo), prints the table, and **fails** if any check fails or the suite cannot start. The suite takes about a minute. Test data is named `acceptance-...` and is removed afterwards.
-
-Options include running only some modules, and `--strict`, under which any skip that is not on the permitted list for the profile is a failure.
+The operator starts the suite from the installer. It runs in a one-off API container as the bootstrap administrator, keeps its reports on the host (a text table and a JSON copy), prints the table, and **fails** if any check fails or the suite cannot start. The suite takes about a minute. Test data is named `acceptance-...` and is removed afterwards. It can be limited to some modules, and a strict option makes any skip that is not on the permitted list for the profile a failure.
 
 ## What it checks
 
@@ -48,9 +39,9 @@ A skip always states its reason. A **declared** skip is a facility the suite can
 ## What it cannot verify
 
 - Building anything on a real hypervisor: the suite never provisions, so the provisioning worker is not exercised.
-- The browser and sign-in through Keycloak. Run the **MFA drill** by hand: an instructor enrols an authenticator, signs in with a code, the break-glass reset runs, and the next sign-in shows enrolment again ([Break-glass](wiki:administration/break-glass)). Check the `mfa_reset` audit row.
+- The browser and sign-in through Keycloak. Run the **MFA drill** by hand with the platform operators: an instructor enrols an authenticator, signs in with a code, the operators reset the second factor, and the next sign-in shows enrolment again. Check the `mfa_reset` audit row ([Audit and logs](wiki:administration/audit-and-logs)).
 - The Moodle loop in a browser: use the click-through in the [Moodle runbook](wiki:administration/moodle-runbook).
 
 ## When a check fails
 
-The full file has a section per known failure. Two worth knowing: an audit export "behind" on a host that has never exported yet is expected for 26 hours after the API starts, and a signature or hash mismatch in the audit archive is an **integrity incident** ([Incident](wiki:administration/incident)).
+The repository file has a section per known failure. Two worth knowing: an audit export "behind" on a host that has never exported yet is expected for 26 hours after the API starts, and a signature or hash mismatch in the audit archive is an **integrity incident** ([Incident](wiki:administration/incident)).

@@ -6,7 +6,7 @@ tags: administration,runbooks,moodle,lms
 
 # Runbook: Moodle
 
-Full procedure: `docs/runbooks/moodle.md`. Overview of the option: [Moodle (optional)](wiki:administration/moodle-optional).
+The installer-side steps are done on the server by the platform operator: see `docs/runbooks/moodle.md`. Overview of the option: [Moodle (optional)](wiki:administration/moodle-optional).
 
 ## Purpose
 
@@ -14,11 +14,11 @@ Install TrueNorth's optional Moodle, publish a course into it, and check that a 
 
 ## What gets installed
 
-When the installer runs with `tn_moodle_enabled: true`, it adds a Moodle node with its own database in the platform's PostgreSQL, its own files, and its own address on a separate port (default 8443) behind the platform's certificate. The two trust each other through TrueNorth's LTI key; TrueNorth stores no Moodle token and Moodle calls nothing. Its generated credentials are kept with the platform's other secrets and are escrowed with every backup. Nobody but the break-glass administrator logs in to Moodle directly.
+When the site's installer settings turn Moodle on (`tn_moodle_enabled`), the installer adds a Moodle node with its own database in the platform's PostgreSQL, its own files, and its own address on a separate port (default 8443) behind the platform's certificate. The two trust each other through TrueNorth's LTI key; TrueNorth stores no Moodle token and Moodle calls nothing. Its generated credentials are kept with the platform's other secrets and are escrowed with every backup. Nobody logs in to Moodle directly except the platform operators; Students and staff arrive from TrueNorth.
 
 ## Steps
 
-**1. Install.** Set `tn_moodle_enabled: true` in the site inventory, make TCP 8443 reachable wherever 443 is, and re-run the installer ([how](wiki:administration/first-day)). A first install creates Moodle's tables, which takes a few minutes, and ends with three checks. The release must include the Moodle image.
+**1. Install.** The platform operator turns Moodle on in the site's installer settings and re-runs the installer ([how](wiki:administration/first-day)); TCP 8443 must be reachable wherever 443 is. A first install creates Moodle's tables, which takes a few minutes, and ends with three checks. The release must include the Moodle image.
 
 **2. Publish a course release** (instructor or admin).
 
@@ -50,13 +50,13 @@ A result Moodle holds while a pull fails is not lost: the next successful pull r
 
 - The nightly backup holds Moodle's database and files when Moodle is installed; a restore brings them back with the platform.
 - An upgrade that brings a new Moodle image recreates the node, and Moodle upgrades its own database on start.
-- `tn_moodle_enabled: false` stops managing Moodle but does not remove it. To remove it, mark the platform inactive in **Integrations**, stop the node, then drop its database and files.
+- Turning `tn_moodle_enabled` off stops managing Moodle but does not remove it. To remove it, mark the platform inactive in **Integrations**, then ask the platform operator to remove the node, its database and its files.
 
 ## When something is wrong
 
 | Symptom | Look at |
 |---|---|
-| The stage times out bringing the node up | The node's container log: the first install, a database error, or a missing TrueNorth public key |
+| The stage times out bringing the node up | Ask the platform operator to read the node's log: the first install, a database error, or a missing TrueNorth public key |
 | Moodle redirects to another address | Its configured site address must be exactly the address browsers use, port included |
 | **Open in Moodle** does nothing | The web app's content security policy allows forms to this host only; a Moodle on another host needs that host added |
 | The `MoodleDown` alert fires | A first install or upgrade can stay `starting` for up to 20 minutes; that is not down |

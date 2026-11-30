@@ -26,4 +26,4 @@ Only the platform administrator sees the Versions card. Other admins see: "Only 
 
 ## If everyone is stuck on the signing page
 
-The API refuses texts that render blank, and **I agree** enables once the text has rendered, so this should not happen. If it does (a text nobody can agree to, or the platform administrator cannot reach the admin page), use the recovery described in [Break-glass](wiki:administration/break-glass). It lets one person through, or supersedes the bad version with the shipped default text. Both actions are audited.
+The API refuses texts that render blank, and **I agree** enables once the text has rendered, so this should not happen. If it does (a text nobody can agree to, or the platform administrator cannot reach the admin page), ask the platform operators to follow the platform operators' break-glass runbook in the repository (`docs/runbooks/break-glass.md`). Its actions are audited.

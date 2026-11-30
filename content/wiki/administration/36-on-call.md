@@ -6,7 +6,7 @@ tags: administration,runbooks,on-call
 
 # Runbook: on-call
 
-Full procedure: `docs/runbooks/on-call.md`.
+The platform operators hold the full procedure: see `docs/runbooks/on-call.md`.
 
 ## Purpose
 
@@ -23,25 +23,25 @@ Say who is responsible for the platform at any hour, what counts as a page, and 
 | Signal | Severity |
 |---|---|
 | API readiness failing for more than 5 minutes | SEV1 |
-| PostgreSQL down (no alert ships for this: check `dc ps postgres`); OpenSearch red (`OpenSearchClusterRed`) | SEV1 or SEV2 |
+| PostgreSQL down (no alert ships for this: the platform operator checks the database service); OpenSearch red (`OpenSearchClusterRed`) | SEV1 or SEV2 |
 | A backup exits non-zero, or no new backup in 26 hours (`BackupFailed`, `BackupStale`) | SEV3; SEV2 if two nights running; SEV1 if a datastore is degraded |
 | The nightly backup drill in CI failed | SEV3 (the scripts or compose file changed under them) |
-| Disk above 80 percent on `/srv/truenorth` | SEV2 |
+| Data disk above 80 percent on the TrueNorth server | SEV2 |
 
 Alertmanager routes everything to a null receiver out of the box: wire it into your paging, or nobody is paged ([Health and status](wiki:administration/health-and-status)).
 
 ## Start of shift
 
 1. Read the previous handover note and any open incident.
-2. Check last night's backup exists and that the alert count in `/srv/truenorth/logs/backup.log` did not grow.
+2. Check last night's backup exists and that its alert count did not grow (the backup log is read on the server; see `docs/runbooks/backup-restore.md`).
 3. Look at the Grafana "TrueNorth Range - Overview": error rate, queue depth, disk.
-4. Confirm you can reach the server, the vault (installer secrets) and the escrow key custodian.
+4. Confirm you can reach the server and the site's custodians.
 
 ## During the shift
 
 - Follow [Incident](wiki:administration/incident) for anything paged.
 - Planned changes go through [Upgrade](wiki:administration/upgrade).
-- Do not run the backup drill script on the production server; it is for CI and workstations.
+- Do not run the backup drill on the production server; it is for CI and workstations.
 
 ## Communication
 
