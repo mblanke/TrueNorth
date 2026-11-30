@@ -1,3 +1,5 @@
+# Author: Marc-Andre Blanke
+# Created: 2026-11-30T14:54:17Z
 """The wiki's built-in documentation (#571): what the loader does, and what it must never do.
 
 It never takes a person's work away: an edited page is theirs, a page or space they deleted stays

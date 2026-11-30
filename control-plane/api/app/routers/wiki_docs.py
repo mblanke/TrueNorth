@@ -1,3 +1,5 @@
+# Author: Marc-Andre Blanke
+# Created: 2026-11-30T14:54:17Z
 """TrueNorth Range — load the wiki's built-in documentation (issue #571).
 
 ==================================================  ==========================

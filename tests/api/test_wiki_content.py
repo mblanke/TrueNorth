@@ -1,3 +1,5 @@
+# Author: Marc-Andre Blanke
+# Created: 2026-11-30T14:54:17Z
 """The built-in wiki pages themselves (#571): well formed, safe to show, and reachable by the right people.
 
 The Students' spaces are read by every signed-in user, so they must carry nothing about this

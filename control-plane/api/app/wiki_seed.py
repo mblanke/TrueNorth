@@ -1,3 +1,5 @@
+# Author: Marc-Andre Blanke
+# Created: 2026-11-30T14:54:17Z
 """The wiki's built-in documentation: how to use the app, written once, loaded into every tenant (#571).
 
 The pages are Markdown files in the repository's ``content/wiki/<space>/``, shipped in the API
@@ -38,7 +40,7 @@ from sqlalchemy import text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import wiki_search
+from . import safe_yaml, wiki_search
 from .models import Tenant
 from .models_wiki import WikiPage, WikiRevision, WikiSpace
 
@@ -111,7 +113,7 @@ def content_dir() -> Path | None:
 
 def _yaml(path: Path) -> dict:
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8").replace("\r\n", "\n")) or {}
+        data = safe_yaml.load(path.read_text(encoding="utf-8").replace("\r\n", "\n")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise DocsError(f"{path}: {exc}") from exc
     if not isinstance(data, dict):
@@ -125,7 +127,7 @@ def _page(path: Path, space: str) -> DocPage:
     if not m:
         raise DocsError(f"{path}: no front matter")
     try:
-        meta = yaml.safe_load(m.group(1)) or {}
+        meta = safe_yaml.load(m.group(1)) or {}
     except yaml.YAMLError as exc:
         raise DocsError(f"{path}: {exc}") from exc
     stem = re.sub(r"^\d+-", "", path.stem)
