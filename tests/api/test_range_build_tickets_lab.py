@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import uuid
 
+import test_lab_sessions as labs
 from app import range_build_tickets as rbt
 from app.lab_sessions import service
 from app.models import Range, RangeState
 from app.models_tickets import Ticket, TicketComment
-from test_lab_sessions import act, lab, launch, student, until, worker  # noqa: F401 — fixtures/helpers
+from test_lab_sessions import act, launch, student, until
+
+lab, worker = labs.lab, labs.worker  # its fixtures, used here by name
 
 ERROR = "1 role or domain-join failure(s): VM lab-dc01: role ad-ds failed (Install-ADDSForest Failure (exit 1))"
 
