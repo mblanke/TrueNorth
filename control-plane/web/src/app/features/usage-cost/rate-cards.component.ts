@@ -32,7 +32,7 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
           <h2>A card is never edited. A new one takes over from its date.</h2>
           <p>Cost already reported keeps the rates it was priced with: an interval that crosses a card's date is split,
             and each side pays its own card. An organisation's card replaces the platform default for it.</p>
-          @if (canAdd()) {
+          @if (canPrice()) {
             <button type="button" class="action primary" (click)="open()" [disabled]="!!form()">New rate card</button>
           }
         </section>
@@ -207,11 +207,21 @@ export class RateCardsComponent implements OnInit {
     return this.tenants().find(t => t.id === own)?.name ?? 'Your organisation';
   });
 
-  /** Who a platform administrator can price: every organisation, their own first. */
+  /** Organisations that cannot be given a new price (#560): the API answers 409. */
+  readonly inactive = computed(() => new Set(this.tenants().filter(t => t.is_active === false).map(t => t.id)));
+
+  /** A new card can be added: by the platform, or by an admin of an active organisation. */
+  readonly canPrice = computed(() => {
+    const own = this.ownTenant();
+    return this.canAdd() && (this.platform() || !own || !this.inactive().has(own));
+  });
+
+  /** Who a platform administrator can price: every active organisation, their own first. */
   readonly targets = computed(() => {
     const own = this.ownTenant();
-    const all = this.tenants().map(t => ({ id: t.id, name: t.name }));
-    if (own && !all.some(t => t.id === own)) all.unshift({ id: own, name: 'Your organisation' });
+    const off = this.inactive();
+    const all = this.tenants().filter(t => !off.has(t.id)).map(t => ({ id: t.id, name: t.name }));
+    if (own && !off.has(own) && !all.some(t => t.id === own)) all.unshift({ id: own, name: 'Your organisation' });
     return all.sort((a, b) => Number(b.id === own) - Number(a.id === own));
   });
 

@@ -25114,6 +25114,11 @@
             "title": "Id",
             "type": "string"
           },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"

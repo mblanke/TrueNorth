@@ -326,6 +326,27 @@ describe('RateCardsComponent', () => {
     expect(usage.createRateCard).toHaveBeenCalledWith(jasmine.objectContaining({ platform_wide: false, tenant_id: 't2' }));
   });
 
+  it('leaves an inactive organisation out of "Applies to" (#560)', async () => {
+    await setup(true);
+    fixture.componentRef.setInput('tenants', [
+      { id: 't1', name: 'Kingston campus', is_active: true }, { id: 't2', name: 'Borden campus', is_active: false },
+    ]);
+    component.open();
+    fixture.detectChanges();
+    const options = [...el.querySelectorAll('aside select option')].map(o => o.textContent!.trim());
+    expect(options.slice(1)).toEqual(['Kingston campus']);
+  });
+
+  it('offers no new card to the admin of an inactive organisation (#560)', async () => {
+    await setup(false);
+    fixture.componentRef.setInput('tenants', [{ id: 't1', name: 'Kingston campus', is_active: false }]);
+    fixture.detectChanges();
+    expect(el.querySelector('.hero button.action')).toBeNull();
+    fixture.componentRef.setInput('tenants', [{ id: 't1', name: 'Kingston campus', is_active: true }]);
+    fixture.detectChanges();
+    expect(el.querySelector('.hero button.action')).not.toBeNull();
+  });
+
   it("ends an organisation's own card: it returns to the platform default from a date", async () => {
     await setup(false);
     const buttons = () => [...el.querySelectorAll('section.panel:not(.hero) .head .link')] as HTMLButtonElement[];
