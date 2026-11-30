@@ -494,3 +494,18 @@
   AD and Windows-join worker PRs.
 - Next: land the worker fixes, add staff-only probe nodes to the templates, rebuild, certify,
   then run the course labs (runner and brief kept on the host in ~tnadmin/prove).
+||||||| parent of 4d464130 (fix(catalogue): account for every template services name; php, dovecot; reasons for the rest)
+
+## 2026-11-30 (evening) — software catalogue gaps from the range builds (Mac)
+
+- Branch `fix/software-catalogue-gaps` off github/main; PR open, not merged.
+- `active_directory`, `dfs` (and every other Windows Server role name on a Windows Server
+  node) are now left to the role step, silently. `php` (php-fpm, php-cli) and `dovecot`
+  (dovecot-imapd, dovecot-pop3d) are catalogue entries. `opensearch`, `filebeat` and ~100
+  other names are in a new `not_installed` list whose warning gives the reason.
+- New contract test: every `services` name in a shipped template is accounted for.
+- On site: a depot prefetch window must cache php-fpm, php-cli, dovecot-imapd, dovecot-pop3d
+  before deploying medium/large-enterprise, red-team, red-vs-blue, soc-training; until then
+  those installs fail and the range is partial.
+- Next: the SIEM node (OpenSearch + log shippers) needs its own image or deploy-time setup;
+  not started.

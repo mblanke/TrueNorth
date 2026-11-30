@@ -238,6 +238,14 @@ METRIC_PATHS = (
 OWNER_PATHS = ("name", "config.annotation", "config.instanceUuid")
 
 
+def installs_software(vm_def: dict) -> bool:
+    """Whether the deploy-time software step resolves this VM's ``services``: a Windows or
+    Linux guest that names some. Appliances are left alone, and Security Onion's services
+    come with so-setup. tests/contracts/test_template_services_resolve.py uses this rule."""
+    return bool(vm_def.get("services") and infra.os_family(vm_def) in ("windows", "linux")
+                and not seconion.is_securityonion(vm_def))
+
+
 def warn_not_offline(vm_name: str, specs) -> list[str]:
     """Log a warning for each spec that is not offline-ready; returns their names.
 
@@ -2223,8 +2231,7 @@ class VsphereAPIProvisioner(BaseProvisioner):
         something guest credentials (``_guest``) and their install specs (``_software``).
 
         Without an uplink or a depot, nothing installs: a warning, not a failure."""
-        wanted = [v for v in vm_defs if v.get("services") and infra.os_family(v) in ("windows", "linux")
-                  and not seconion.is_securityonion(v)]  # its services come with so-setup
+        wanted = [v for v in vm_defs if installs_software(v)]
         if not wanted:
             return
         try:

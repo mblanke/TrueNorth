@@ -269,7 +269,6 @@ control-plane/worker/worker/range_teardown.py
 control-plane/worker/worker/redis_lock.py
 control-plane/worker/worker/render.py
 control-plane/worker/worker/setup_reconcile.py
-control-plane/worker/worker/software_catalogue.py
 control-plane/worker/worker/tasks.py
 control-plane/worker/worker/template_pins.py
 control-plane/worker/worker/template_tasks.py
