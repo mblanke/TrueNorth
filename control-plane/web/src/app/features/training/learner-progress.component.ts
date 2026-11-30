@@ -19,6 +19,7 @@ import {
 import {
   ImpactDialogComponent, ImpactDialogData, ImpactDialogResult,
 } from '../../shared/components/impact-dialog/impact-dialog.component';
+import { byCourseNumber } from '@shared/course-order';
 
 function apiError(err: unknown): string {
   if (err instanceof HttpErrorResponse) {
@@ -234,7 +235,7 @@ export class LearnerProgressComponent implements OnInit {
 
   ngOnInit(): void {
     this.api.listCourses().subscribe({
-      next: page => this.courses.set(page.items),
+      next: page => this.courses.set(byCourseNumber(page.items)),
       error: err => this.coursesError.set(apiError(err)),
     });
     if (this.managesOwn()) {
