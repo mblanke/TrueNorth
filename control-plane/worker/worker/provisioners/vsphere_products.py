@@ -404,13 +404,14 @@ $cs = Get-CimInstance Win32_ComputerSystem
 if ($cs.PartOfDomain -and $cs.Domain -ieq $domain) { Remove-Item -Force '__SECRET__' -ErrorAction SilentlyContinue; exit 0 }
 if (-not (Test-Path '__SECRET__')) { exit 33 }
 try {
-  Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object {
-    Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses '__DC_IP__' }
+  # Ask the DC itself first: a DC that never answers leaves the VM's DNS servers as they were.
   $until = (Get-Date).AddSeconds(__WAIT__)
   while ($true) {
     try { Resolve-DnsName -Type SRV "_ldap._tcp.dc._msdcs.$domain" -Server '__DC_IP__' -DnsOnly -ErrorAction Stop | Out-Null; break }
     catch { if ((Get-Date) -gt $until) { exit 30 }; Start-Sleep -Seconds 15 }
   }
+  Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object {
+    Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses '__DC_IP__' }
   $pw = (Get-Content -Raw '__SECRET__').Trim()
   $cred = New-Object System.Management.Automation.PSCredential('__USER__', (ConvertTo-SecureString $pw -AsPlainText -Force))
   $pw = $null
@@ -695,10 +696,12 @@ def init_command() -> guest.GuestCommand:
                                             secret=SECRETS_FILE, joinsecret=JOIN_SECRET), {0, 5})
 
 
-def join_command(p: SetupPlan) -> guest.GuestCommand:
+def join_command(p, wait: int = DC_WAIT) -> guest.GuestCommand:
     """Join the domain as the VM's local Administrator, reading the domain password from the
-    delivered file (JOIN_SECRET). No secret is on the command line."""
-    script = _fill(JOIN_SCRIPT, domain=_q(p.domain), dc_ip=_q(p.dc_ip), wait=str(DC_WAIT),
+    delivered file (JOIN_SECRET). No secret is on the command line. ``p``: a SetupPlan, or a
+    vsphere_domain_join.JoinPlan (its domain, dc_ip and domain_user); ``wait``: seconds for
+    the DC's SRV record."""
+    script = _fill(JOIN_SCRIPT, domain=_q(p.domain), dc_ip=_q(p.dc_ip), wait=str(int(wait)),
                    user=_q(p.domain_user), secret=JOIN_SECRET)
     return command("domain-join", script, {0, vsphere_roles.EXIT_REBOOT})
 

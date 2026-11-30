@@ -438,7 +438,10 @@ real pyVmomi spec objects. If the smoke test fails, the first places to look are
 5. Ubuntu 24.04 cloud-init applying `guestinfo.metadata` network v2, and re-running on the
    new `instance-id`.
 6. Windows Sysprep customization: needs VMware Tools in the template, and maps each NIC
-   by its reserved MAC (`AdapterMapping.macAddress`).
+   by its reserved MAC (`AdapterMapping.macAddress`). A Windows client clone (10, 11) also
+   logs on once as Administrator, which enables the account Sysprep disabled, then runs
+   `net user Administrator /active:yes`, sets `AutoLogonCount` to 0, deletes any
+   `DefaultPassword` and logs off (§7.4). Servers have no autologon.
 7. The power endpoints, which report states as `POWERED_ON` / `POWERED_OFF`.
 8. With the uplink on: the WAN NIC is NIC 0 in the pfSense guest (`vmx0`), on
    `dPG-TN-SVC`, and the zones follow in order.
@@ -863,6 +866,55 @@ Check after the build:
 2. `accounts_applied`: the VM's own Administrator, plus (once the reconcile task verifies the
    setup) any account the product sets. Staff see an unverified account on a still-running
    machine as "being set up" on the Credentials panel and the wiki page.
+
+### 7.4 Windows domain members and the Windows 11 Administrator
+
+Every Windows node of a template whose DC creates a forest joins it: file servers,
+workstations, any server that is not a DC (`worker/provisioners/vsphere_domain_join.py`;
+product images join in §7.3). The domain is the node's `ad_domain`, else the domain of a DC
+on its own zone, else the template's `ad_domain`, else the first `ad_forest` a DC names.
+`ad_join: false` on a node keeps it in workgroup `RANGE`; `ad_join: <domain>` names the
+domain. A node on an `isolated: true` zone with no DC of its domain beside it is not joined
+(nothing routes there).
+
+Order, per VM: after every VM's Windows roles. If the forest-root DC did not end
+`ad-ds: ok`, the VM is not joined. Otherwise, as its local Administrator:
+1. Deliver the DC's Administrator password into `C:\TrueNorth\deploy` (Administrators and
+   SYSTEM only) by guest file transfer.
+2. Wait for the DC's SRV record, asking the DC directly (`VSPHERE_DOMAIN_JOIN_DC_WAIT`,
+   default 120 s), then point every up adapter's DNS at the DC. A DC that never answers leaves
+   the VM's DNS servers as they were.
+3. Run `Add-Computer`, then reboot.
+4. Check `PartOfDomain` for that domain and `Test-ComputerSecureChannel`.
+5. Install the VM's own software.
+
+The VM's `ad_join` is `{status, detail, domain, dc}`. Anything but `ok` is a range error
+(`partial`, as a failed role) and a range warning, which the range pages show: the stored
+range output keeps warnings, not errors, and `partial` is recorded `ready`. One VM's join is bounded by `VSPHERE_DOMAIN_JOIN_TIMEOUT` (default 1800 s) and
+never runs past the build budget.
+
+The firewall must let the member's zone reach the DC (DNS, Kerberos, LDAP, SMB, RPC and the
+dynamic RPC range), or the join fails with "the domain controller's DNS did not answer".
+
+Windows 11 (any client edition): `sysprep /generalize` leaves the built-in Administrator
+disabled. On site (2026-11-30), `ValidateCredentialsInGuest` with the range password answered
+`vix error codes = (1, 0)`, while a wrong password answered `InvalidGuestLogin`. The
+customization spec therefore sets `autoLogon` (once) for client clones. Microsoft Learn,
+*Enable and Disable the Built-in Administrator Account*: AutoLogon as Administrator "will
+enable the built-in Administrator account". Its first-logon commands (GuiRunOnce) then:
+- enable the account again (`net user Administrator /active:yes`);
+- set `AutoLogonCount` to 0, Microsoft's workaround for the LogonCount +1 issue (*LogonCount*,
+  unattend reference);
+- delete any plaintext `DefaultPassword` under `Winlogon` (Winlogon removes it once the
+  count is 0; this also covers the case where it does not);
+- log the session off.
+
+To check on a new clone:
+- `ValidateCredentialsInGuest` with the range Administrator password succeeds;
+- no user is signed in on the console afterwards;
+- `reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"` shows no
+  `DefaultPassword` and `AutoAdminLogon` 0 after the next reboot;
+- a later interactive Administrator logon is not logged off.
 
 ---
 

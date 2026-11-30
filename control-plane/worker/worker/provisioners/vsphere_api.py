@@ -87,6 +87,7 @@ from .. import (
 from . import template_copies, vsphere_products, vsphere_readiness, vsphere_roles
 from . import vsphere_credcheck as credcheck
 from . import vsphere_customization as customization
+from . import vsphere_domain_join as domain_join
 from . import vsphere_guest as guest
 from . import vsphere_infra as infra
 from . import vsphere_inventory as inventory
@@ -1915,12 +1916,18 @@ class VsphereAPIProvisioner(BaseProvisioner):
                         # range's DC is promoted; their own software runs after the domain join.
                         names = {v["name"] for v in vm_defs if vsphere_products.needs_setup(v)}
                         products = [o for o in usable if o["name"] in names]
+                        # Plain Windows domain members: joined (after the DC), then their software.
+                        joining = {v["name"] for v in domain_join.members(vm_defs)}
+                        members = [o for o in usable if o["name"] in joining]
                         with timed.phase("software_and_products"):
                             await asyncio.gather(
-                                self._install_software(si, vm_defs, [o for o in usable if o["name"] not in names],
+                                self._install_software(si, vm_defs,
+                                                       [o for o in usable if o["name"] not in names | joining],
                                                        start, errors, warnings, gate=software_gate),
                                 self._setup_products(si, str(template.get("name") or range_id), vm_defs, products,
-                                                     usable, start, errors, warnings, software_gate))
+                                                     usable, start, errors, warnings, software_gate),
+                                self._join_domain_members(si, vm_defs, members, usable, start, errors, warnings,
+                                                          software_gate))
 
                     async def securityonion() -> None:
                         with timed.phase("securityonion"):
@@ -2326,7 +2333,7 @@ class VsphereAPIProvisioner(BaseProvisioner):
         (vsphere_products.py), needs a known Administrator password: the one software
         installs use, or its own (``_guest``, set by Sysprep)."""
         for vm_def in vm_defs:
-            if ((vsphere_roles.needs_guest(vm_def) or vsphere_products.needs_setup(vm_def))
+            if ((vsphere_roles.needs_guest(vm_def) or vsphere_products.needs_setup(vm_def) or vm_def.get("ad_join"))
                     and infra.os_family(vm_def) == "windows"):
                 vm_def.setdefault("_guest", guest.windows_credentials(guest.admin_password(vm_def)))
 
@@ -2708,6 +2715,57 @@ class VsphereAPIProvisioner(BaseProvisioner):
             out.setdefault("roles", {})[role] = {"status": res["status"], "detail": res["detail"]}
             if res["status"] != "ok":
                 warnings.append(vsphere_products.warning(out["name"], role, res))
+
+        await asyncio.gather(*(one(o) for o in todo))
+
+    def _domain_join_sync(self, si, plan, vm_id: str, deadline: float) -> dict:
+        return domain_join.join(self._product_session(si, vm_id), plan, deadline)
+
+    async def _join_domain_members(self, si, vm_defs: list[dict], todo: list[dict], vms_out: list[dict],
+                                   start: float, errors: list[str], warnings: list[str],
+                                   gate: asyncio.Semaphore) -> None:
+        """Plain Windows domain members (vsphere_domain_join.py): after every VM's roles, so the
+        forest-root DC is promoted, or not: then the member is not joined. Per VM, under the
+        shared concurrency ``gate``: the join as the local Administrator (VSPHERE_DOMAIN_JOIN_TIMEOUT,
+        never past VSPHERE_PROVISION_BUDGET), its reboot and membership check, then the VM's own
+        software. ``vms[].ad_join`` records the outcome; anything but ``ok`` is a range error
+        and a warning."""
+        by_name = {v["name"]: v for v in vm_defs}
+        built = {o["name"]: o for o in vms_out}
+
+        async def one(out: dict) -> None:
+            vm_def = by_name[out["name"]]
+            plan, res = None, None
+            try:
+                plan = domain_join.plan(vm_def, vm_defs)
+            except vsphere_products.PlanError as exc:
+                res = domain_join.outcome(None, exc.status, str(exc), str(vm_def.get("ad_join") or ""))
+            if plan is not None:
+                dc_state = ((built.get(plan.dc_name) or {}).get("roles") or {}).get("ad-ds", {}).get("status")
+                if dc_state != "ok":
+                    res = domain_join.outcome(plan, "skipped", f"domain controller {plan.dc_name} is not ready "
+                                                               f"(ad-ds {dc_state or 'not built'})")
+            if plan is not None and res is None:
+                async with gate:
+                    now = time.monotonic()
+                    deadline = min(now + domain_join.JOIN_TIMEOUT, self._budget_end or float("inf"))
+                    if deadline - now < domain_join.MIN_START:
+                        res = domain_join.outcome(plan, "skipped", "the provision time budget "
+                                                                   "(VSPHERE_PROVISION_BUDGET) is spent")
+                    else:
+                        try:
+                            res = await asyncio.to_thread(self._domain_join_sync, si, plan, out["vm_id"], deadline)
+                        except Exception as exc:  # noqa: BLE001
+                            res = domain_join.outcome(plan, "failed", self._redact(exc, vm_def, by_name[plan.dc_name]))
+            res = res or domain_join.outcome(plan, "failed", "no outcome")
+            out["ad_join"] = res
+            if res["status"] != "ok":
+                # An error (partial, as a failed role) and a warning: the stored range output
+                # keeps warnings, not errors (range_alloc.stored_output), so the range shows it.
+                errors.append(domain_join.error(out["name"], res))
+                warnings.append(domain_join.error(out["name"], res))
+            # The VM's own software, after its join and reboot (the gate is acquired inside).
+            await self._install_software(si, vm_defs, [out], start, errors, warnings, gate=gate)
 
         await asyncio.gather(*(one(o) for o in todo))
 

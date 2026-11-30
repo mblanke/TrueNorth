@@ -30,6 +30,7 @@ from vsphere_cis_fake import FakeCis
 from worker import pfsense_config, range_alloc, render, vlan_pool
 from worker.provisioners import template_copies as tc
 from worker.provisioners import vsphere_api as mod
+from worker.provisioners import vsphere_domain_join as join_mod
 from worker.provisioners import vsphere_guest as guest_mod
 from worker.provisioners import vsphere_infra as infra
 from worker.provisioners import vsphere_macs as macs_mod
@@ -1540,9 +1541,14 @@ class TestProductSetup:
             events.append(("run", plan.name))
             return products_mod.outcome(plan, state["run"], "last status: Exchange: installing the Mailbox role")
 
+        def join(session_for, plan, deadline, reboot_fn=None):  # a bare-OS fallback joins as a plain member
+            events.append(("join", plan.name))
+            return join_mod.outcome(plan, "ok", "joined")
+
         monkeypatch.setattr(prov, "_roles_sync", roles_sync)
         monkeypatch.setattr(products_mod, "prepare", prepare)
         monkeypatch.setattr(products_mod, "run", run)
+        monkeypatch.setattr(join_mod, "join", join)
         monkeypatch.delenv(products_mod.PRODUCT_KEY_ENV, raising=False)
         built = render.render_topology(PRODUCT_TEMPLATE, RANGE_ID, PRODUCT_IMAGES.get)
         template = {"name": "Product Range", "vms": built["vm_definitions"], "networks": built["network_definitions"]}
@@ -1803,6 +1809,103 @@ class TestProductSetup:
             RANGE_ID, self._running_output(mod.time.time()), domain_passwords={"dc01": "x"},
             so_logins={"seconion01": ("u", "p", "")}, run_seconds=0))
         assert changes == {}  # left running for the next run
+
+
+# --------------------------------------------------------------------------- #
+# Plain Windows domain members (vsphere_domain_join.py)
+# --------------------------------------------------------------------------- #
+
+MEMBER_IMAGES = {**IMAGES, "windows-11": "tmpl-win2022"}
+MEMBER_TEMPLATE = {**TEMPLATE, "name": "Member Range", "nodes": [
+    TEMPLATE["nodes"][0],
+    {"id": "files", "os": WS22, "vlan": "victim_network", "services": ["smb"]},
+    {"id": "ws01", "os": "windows-11", "vlan": "victim_network"},
+    {"id": "ws02", "os": "windows-11", "vlan": "victim_network", "ad_join": False},
+    {"id": "web01", "role": "server", "os": "ubuntu-2404", "vlan": "victim_network"},
+    {"id": "dc01", "os": WS22, "vlan": "victim_network", "ip": "10.60.201.10",
+     "services": ["active_directory", "dns"], "ad_forest": "corp.range.local"},
+]}
+
+
+class TestDomainMembers:
+    """Site, 2026-11-30: a medium-enterprise range's file server stayed in workgroup RANGE
+    and its workstations were never joined. After the forest-root DC's roles end ok, every
+    plain Windows member joins it, its software after the join; a join that is not ok is a
+    range error. The guest steps are faked (test_vsphere_domain_join.py holds them)."""
+
+    @pytest.fixture
+    def flow(self, vc, monkeypatch):
+        prov = _prov(vc)
+        events: list[tuple] = []
+        state = {"dc": "ok", "join": "ok"}
+
+        def roles_sync(si, vm_def, vm_id, deadline):
+            events.append(("roles", vm_def["name"]))
+            ok = {"status": "ok", "detail": "installed"}
+            return {r: ({"status": state["dc"], "detail": "x"} if r == "ad-ds" else ok) for r in vm_def["roles"]}
+
+        def join(session_for, plan, deadline, reboot_fn=None):
+            events.append(("join", plan.name, plan.dc_name, plan.domain_user, plan.domain_password.reveal(),
+                           plan.local.password.reveal()))
+            return join_mod.outcome(plan, state["join"], "joined" if state["join"] == "ok" else "Add-Computer failed")
+
+        async def software(si, vm_defs, vms_out, start, errors, warnings=None, gate=None):
+            events.extend(("software", o["name"]) for o in vms_out)
+
+        monkeypatch.setattr(prov, "_roles_sync", roles_sync)
+        monkeypatch.setattr(join_mod, "join", join)
+        monkeypatch.setattr(prov, "_install_software", software)
+        built = render.render_topology(MEMBER_TEMPLATE, RANGE_ID, MEMBER_IMAGES.get)
+        template = {"name": "Member Range", "vms": built["vm_definitions"], "networks": built["network_definitions"]}
+        return prov, template, events, state
+
+    def test_members_join_after_the_dc_as_its_administrator_then_get_their_software(self, flow, vc):
+        prov, template, events, _ = flow
+        result = _run(prov.provision(RANGE_ID, template, {}))
+        assert result.status == "ok", result.errors
+        joins = {e[1]: e for e in events if e[0] == "join"}
+        assert set(joins) == {f"{R8}-files", f"{R8}-ws01"}  # not the DC, ws02 (opted out), Linux, firewall
+        names = [e[:2] for e in events]
+        for vm in joins:
+            assert names.index(("roles", f"{R8}-dc01")) < names.index(("join", vm)) < names.index(("software", vm))
+        dc_password = vc.vms[_vm_out(result, "dc01")["vm_id"]].guest_password("Administrator")
+        ws_password = vc.vms[_vm_out(result, "ws01")["vm_id"]].guest_password("Administrator")
+        assert joins[f"{R8}-ws01"][2:] == (f"{R8}-dc01", "CORP\\Administrator", dc_password, ws_password)
+        ws01 = _vm_out(result, "ws01")
+        assert ws01["ad_join"] == {"status": "ok", "detail": "joined", "domain": "corp.range.local",
+                                   "dc": f"{R8}-dc01"}
+        assert "ad_join" not in _vm_out(result, "ws02") and "ad_join" not in _vm_out(result, "dc01")
+        dumped = json.dumps(result.__dict__, default=str)
+        assert dc_password not in dumped and ws_password not in dumped
+
+    def test_a_failed_join_is_a_range_error_not_a_quiet_ready(self, flow):
+        prov, template, _, state = flow
+        state["join"] = "failed"
+        result = _run(prov.provision(RANGE_ID, template, {}))
+        assert result.status == "partial"
+        assert f"VM {R8}-ws01: domain join of corp.range.local failed: Add-Computer failed" in result.errors
+        # Also a warning: the stored range output keeps warnings, not errors (range_alloc.stored_output).
+        assert f"VM {R8}-ws01: domain join of corp.range.local failed: Add-Computer failed" in result.warnings
+        assert _vm_out(result, "ws01")["ad_join"]["status"] == "failed"
+
+    def test_a_dc_that_was_not_promoted_leaves_its_members_unjoined_and_says_so(self, flow):
+        prov, template, events, state = flow
+        state["dc"] = "failed"
+        result = _run(prov.provision(RANGE_ID, template, {}))
+        assert result.status == "partial"
+        assert not [e for e in events if e[0] == "join"]
+        ws01 = _vm_out(result, "ws01")["ad_join"]
+        assert ws01["status"] == "skipped" and f"domain controller {R8}-dc01 is not ready (ad-ds failed)" in ws01["detail"]
+        assert any(e.startswith(f"VM {R8}-ws01: domain join of corp.range.local skipped") for e in result.errors)
+        assert ("software", f"{R8}-ws01") in [e[:2] for e in events]  # its software still installs
+
+    def test_no_budget_left_skips_the_join_as_an_error(self, flow, monkeypatch):
+        prov, template, events, _ = flow
+        monkeypatch.setattr(join_mod, "MIN_START", 10**9)
+        result = _run(prov.provision(RANGE_ID, template, {}))
+        assert not [e for e in events if e[0] == "join"]
+        assert result.status == "partial"
+        assert "VSPHERE_PROVISION_BUDGET" in _vm_out(result, "files")["ad_join"]["detail"]
 
 
 # --------------------------------------------------------------------------- #

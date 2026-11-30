@@ -230,7 +230,10 @@ def render_topology(
     least their roles' minimum, clone the role's image when it has one, and carry
     ``roles`` / ``role_features`` (and, for DCs, ``ad_domain`` / ``ad_forest_root``; for a
     member whose role needs AD, ``ad_join``: its ``ad_domain``, else the template's, else the
-    first forest a DC names).
+    first forest a DC names). Every other Windows node (server or client, not a DC) gets
+    ``ad_join`` when a DC of the template creates that domain: its ``ad_domain``, else the
+    domain of a DC on its own zone, else as above; unless the node says ``ad_join: false``,
+    or sits on an ``isolated`` zone with no DC of that domain on it (nothing routes there).
     ``role_errors`` lists placements that cannot be built (two product images on one VM).
     """
     range_name = template.get("name") or template.get("id") or range_id
@@ -271,6 +274,20 @@ def render_topology(
     default_domain = str(template.get("ad_domain") or template.get("domain") or "range.local")
     join_domain = str(template.get("ad_domain") or template.get("domain") or first_forest or "range.local")
     forests: set[str] = set()  # AD domains whose first (forest-root) DC is already assigned
+    # Every AD domain a DC of the template creates (a DC may be listed after its members).
+    dc_nodes = [n for n in nodes if isinstance(n, dict) and "ad-ds" in windows_roles.roles_of(n.get("services"))
+                and windows_roles.is_windows_server(canonical_os(_node_os(n)))]
+    dc_domains = {str(n.get("ad_domain") or n.get("ad_forest") or default_domain) for n in dc_nodes}
+    # The domain of the first DC on each zone: a plain member naming no domain joins the forest
+    # of a DC on its own zone (large-enterprise: ws09, fs02 beside dc03 join its forest B).
+    zone_domain: dict[str, str] = {}
+    dc_zones: set[tuple[str, str]] = set()  # (domain, zone) of every DC
+    for n in dc_nodes:
+        dom = str(n.get("ad_domain") or n.get("ad_forest") or default_domain)
+        zone_domain.setdefault(str(n.get("vlan", "default")), dom)
+        dc_zones.add((dom, str(n.get("vlan", "default"))))
+    # Zones nothing routes to (``isolated: true``): a member there reaches only a DC beside it.
+    isolated = {str(seg.get("name")) for seg in vlans if isinstance(seg, dict) and seg.get("isolated")}
     for node in nodes:
         if (not node.get("os") and not node.get("os_template")
                 and str(node.get("type", "")) in _DESIGNER_NON_VM_TYPES):
@@ -323,6 +340,17 @@ def render_topology(
                     # A member server's domain: the deploy-time product setup joins it
                     # (provisioners/vsphere_products.py; Exchange 2019 / SharePoint (SE, 2019) / MECM).
                     role_plan["ad_join"] = str(node.get("ad_domain") or join_domain)
+            if ("ad-ds" not in roles and "ad_join" not in role_plan and node.get("ad_join") is not False
+                    and "win" in str(os_alias or template_name).lower()):
+                # A plain domain member (file server, workstation): joins the forest its DC
+                # creates after the DC is up (provisioners/vsphere_domain_join.py).
+                # ``ad_join: false`` on the node keeps it in the workgroup; ``ad_join: <domain>``
+                # names the domain, as ``ad_domain`` does.
+                named = node.get("ad_join") if isinstance(node.get("ad_join"), str) else ""
+                domain = str(named or node.get("ad_domain") or zone_domain.get(str(vlan_name)) or join_domain)
+                unreachable = str(vlan_name) in isolated and (domain, str(vlan_name)) not in dc_zones
+                if domain in dc_domains and not unreachable:
+                    role_plan["ad_join"] = domain
             gateway = netinfo["gateway"] if netinfo else ""
             netmask = str(netinfo["net"].netmask) if netinfo else "255.255.255.0"
             prefix = netinfo["net"].prefixlen if netinfo else 24

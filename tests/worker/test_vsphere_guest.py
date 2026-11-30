@@ -209,6 +209,54 @@ class TestWindowsTimeZone:
             infra.windows_customization(self.VM, "Pw-1234567!")
 
 
+class TestWindowsClientAdministrator:
+    """Site, 2026-11-30 (vCenter 8, ESXi 8): on Windows 11 clones the range Administrator
+    password got ``SystemError ... vix error codes = (1, 0)`` from ValidateCredentialsInGuest
+    while a wrong one got InvalidGuestLogin: Sysprep /generalize leaves the built-in
+    Administrator disabled on a client edition. Server 2022 clones with the same spec log in.
+    A client clone now logs on once as Administrator (AutoLogon with Administrator enables the
+    account, Microsoft Learn), and its first-logon commands enable it, stop further autologons
+    (the LogonCount +1 issue) and log the session off. Servers keep the old spec."""
+
+    PW = "Pw-1234567!"
+
+    @staticmethod
+    def _vm(os_name: str = "", template: str = "") -> dict:
+        vm = {"name": "r-ws01", "node_id": "ws01", "nics": [{"ip": "10.0.0.7", "gateway": "10.0.0.1"}]}
+        return {**vm, **({"os": os_name} if os_name else {}), **({"template_name": template} if template else {})}
+
+    @pytest.mark.parametrize(("os_name", "template"), [("windows-11", ""), ("windows-10-ltsc", ""),
+                                                       ("", "win11-analyst"), ("win10-22h2", "")])
+    def test_a_client_clone_logs_on_once_as_administrator_and_enables_it(self, os_name, template):
+        spec = infra.windows_customization(self._vm(os_name, template), self.PW)
+        unattended = spec.identity.guiUnattended
+        assert unattended.autoLogon is True and unattended.autoLogonCount == 1
+        assert unattended.password.value == self.PW
+        commands = list(spec.identity.guiRunOnce.commandList)
+        assert commands[0] == "net user Administrator /active:yes"
+        assert any("AutoLogonCount /t REG_DWORD /d 0 /f" in c for c in commands)
+        assert any(c.startswith("reg delete") and "/v DefaultPassword /f" in c for c in commands)
+        assert commands[-1] == "shutdown /l"  # the autologon session is logged off last
+        assert all(self.PW not in c for c in commands)  # never a password on a command line
+
+    @pytest.mark.parametrize(("os_name", "template"), [("windows-server-2022", ""), ("windows-server-2019", ""),
+                                                       ("", "srv2022-exchange2019"), ("", "srv2025")])
+    def test_a_server_clone_keeps_the_spec_that_works_on_site(self, os_name, template):
+        from pyVmomi.SoapAdapter import Serialize
+
+        spec = infra.windows_customization(self._vm(os_name, template), self.PW)
+        assert spec.identity.guiUnattended.autoLogon is False and spec.identity.guiUnattended.autoLogonCount == 0
+        assert spec.identity.guiRunOnce is None
+        assert b"guiRunOnce" not in Serialize(spec)
+
+    def test_client_detection(self):
+        assert infra.windows_client({"os": "windows-11"})
+        assert not infra.windows_client({"os": "windows-server-2022"})
+        assert not infra.windows_client({"os": "ubuntu-2404"})
+        assert not infra.windows_client({"template_name": "srv2022"})
+        assert not infra.windows_client({"os": "win2022"}) and not infra.windows_client({"os": "windows-2019"})
+
+
 # --------------------------------------------------------------------------- #
 # Guest-ops session
 # --------------------------------------------------------------------------- #
