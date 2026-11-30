@@ -896,17 +896,19 @@ never runs past the build budget.
 The firewall must let the member's zone reach the DC (DNS, Kerberos, LDAP, SMB, RPC and the
 dynamic RPC range), or the join fails with "the domain controller's DNS did not answer".
 
-Windows 11 (any client edition): `sysprep /generalize` leaves the built-in Administrator
-disabled. On site (2026-11-30), `ValidateCredentialsInGuest` with the range password answered
-`vix error codes = (1, 0)`, while a wrong password answered `InvalidGuestLogin`. The
+Windows 11 (any client edition): on site (2026-11-30), `ValidateCredentialsInGuest` with the
+range password answered `vix error codes = (1, 0)`, while a wrong password answered
+`InvalidGuestLogin`. We read this as the built-in Administrator being disabled after
+`sysprep /generalize` (an inference from that error; Microsoft Learn says generalize disables
+it). The
 customization spec therefore sets `autoLogon` (once) for client clones. Microsoft Learn,
 *Enable and Disable the Built-in Administrator Account*: AutoLogon as Administrator "will
 enable the built-in Administrator account". Its first-logon commands (GuiRunOnce) then:
 - enable the account again (`net user Administrator /active:yes`);
 - set `AutoLogonCount` to 0, Microsoft's workaround for the LogonCount +1 issue (*LogonCount*,
   unattend reference);
-- delete any plaintext `DefaultPassword` under `Winlogon` (Winlogon removes it once the
-  count is 0; this also covers the case where it does not);
+- delete any plaintext `DefaultPassword` under `Winlogon` (Winlogon is expected to clear it
+  once the count is 0, not verified; this step cannot fail, so the logoff always runs);
 - log the session off.
 
 To check on a new clone:

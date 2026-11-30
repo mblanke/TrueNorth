@@ -614,9 +614,11 @@ WINDOWS_CLIENT_RUN_ONCE = (
     "net user Administrator /active:yes",
     # LogonCount's documented +1 issue: Microsoft's workaround for exactly one autologon.
     'reg add "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon" /v AutoLogonCount /t REG_DWORD /d 0 /f',
-    # Belt and braces: Winlogon removes it itself once the count is 0; a plaintext copy must
-    # never stay readable to a Student signed in later.
-    'reg delete "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon" /v DefaultPassword /f',
+    # A plaintext copy of the password must never stay readable to a Student signed in later.
+    # Winlogon is expected to clear it once the count is 0 (not verified on site); this deletes
+    # it either way, and can never fail (absent value: still exit 0), so the logoff always runs.
+    'cmd /c reg delete "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon" /v DefaultPassword /f '
+    ">nul 2>&1 & exit 0",
     "shutdown /l",  # log the autologon session off: no desktop left signed in as Administrator
 )
 
@@ -626,9 +628,10 @@ def windows_customization(vm_def: dict, password: str | None = None):
 
     A client edition (``windows_client``) also logs on once as Administrator and runs
     WINDOWS_CLIENT_RUN_ONCE in that session. Site, 2026-11-30 (vCenter 8, ESXi 8): on Windows 11
-    clones the built-in Administrator stayed disabled after Sysprep (the range password got
-    ``vix error codes = (1, 0)``, a wrong one InvalidGuestLogin), so no guest operation and no
-    account check worked; Server 2022 clones with the same spec logged in. Microsoft Learn:
+    clones the range password got ``vix error codes = (1, 0)`` and a wrong one InvalidGuestLogin,
+    so no guest operation and no account check worked; Server 2022 clones with the same spec
+    logged in. Read as the built-in Administrator being disabled after Sysprep (an inference
+    from that error, consistent with Microsoft's text below; to confirm on site). Microsoft Learn:
     "When you run the sysprep /generalize command, the next time that the computer starts, the
     built-in Administrator account will be disabled", and AutoLogon set to Administrator "will
     enable the built-in Administrator account" (manufacture/desktop/

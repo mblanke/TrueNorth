@@ -361,3 +361,21 @@ def test_a_check_killed_by_a_slow_reboot_is_run_once_more():
     s.run = flaky
     assert dj.join(_session_for(s), _plan(), 100, lambda session, d: None)["status"] == "ok"
     assert s.labels().count("domain-verify") == 1 and calls["n"] == 1
+
+
+def test_the_dc_readiness_check_asks_the_dcs_own_dns_as_its_administrator():
+    s = FakeSession()
+    dc_login = guest.windows_credentials(DC_PASSWORD)
+    assert dj.dc_ready(_session_for(s), dc_login, _plan(), 100) == ""
+    assert s.creds is dc_login and s.labels() == ["domain-dc-ready"]
+    script = dict(s.ran)["domain-dc-ready"]
+    assert "-Server 127.0.0.1" in script and "_ldap._tcp.dc._msdcs.$domain" in script
+    assert f"AddSeconds({dj.DC_READY_WAIT})" in script and DC_PASSWORD not in script
+
+
+def test_a_dc_that_does_not_answer_or_errors_is_reported_scrubbed():
+    dc_login = guest.windows_credentials(DC_PASSWORD)
+    why = dj.dc_ready(_session_for(FakeSession({"domain-dc-ready": [30]})), dc_login, _plan(), 100)
+    assert "r-dc01 did not answer for corp.range.local" in why
+    why = dj.dc_ready(_session_for(FakeSession(raise_on="domain-dc-ready")), dc_login, _plan(), 100)
+    assert "guest operations" in why and DC_PASSWORD not in why

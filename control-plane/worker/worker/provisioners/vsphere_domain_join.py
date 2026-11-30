@@ -40,11 +40,23 @@ from . import vsphere_roles
 
 logger = logging.getLogger(__name__)
 
-# Seconds the join waits for the DC's SRV record. Far below the products' DC_WAIT (900): the
-# DC's roles are already ok when a member joins, so a DC that does not answer now is most
-# likely unreachable (a zone the firewall does not open to it), and a range has many members
-# sharing VSPHERE_CONCURRENCY slots.
+# Seconds, once per forest, that the DC itself is given to answer for its domain (its own DNS
+# server, asked in its guest) after its roles end ok: AD DS and DNS can still be starting after
+# the promotion reboot. As long as the products' DC_WAIT.
+DC_READY_WAIT = int(os.environ.get("VSPHERE_DOMAIN_JOIN_DC_READY_WAIT", "900"))
+# Seconds each member then waits for the DC's SRV record. Short: the DC answers by then, so a
+# member that gets no answer cannot reach it (a zone the firewall does not open to the DC),
+# and a range has many members sharing VSPHERE_CONCURRENCY slots.
 DC_WAIT = int(os.environ.get("VSPHERE_DOMAIN_JOIN_DC_WAIT", "120"))
+
+# On the DC, as its Administrator: its own DNS answers for its domain.
+DC_READY_SCRIPT = """$domain = '__DOMAIN__'
+$until = (Get-Date).AddSeconds(__WAIT__)
+while ($true) {
+  try { Resolve-DnsName -Type SRV "_ldap._tcp.dc._msdcs.$domain" -Server 127.0.0.1 -DnsOnly -ErrorAction Stop | Out-Null; exit 0 }
+  catch { if ((Get-Date) -gt $until) { exit 30 }; Start-Sleep -Seconds 15 }
+}
+"""
 # Seconds one VM's join (join, reboot, check) may take, never past the build's budget.
 JOIN_TIMEOUT = float(os.environ.get("VSPHERE_DOMAIN_JOIN_TIMEOUT", "1800"))
 # Seconds the check after the reboot waits for the domain and its secure channel.
@@ -142,6 +154,35 @@ def plan(vm_def: dict, vm_defs: list[dict]) -> JoinPlan:
 def verify_command(p: JoinPlan) -> guest.GuestCommand:
     script = products._fill(VERIFY_SCRIPT, domain=products._q(p.domain), wait=str(VERIFY_WAIT))
     return products.command("domain-verify", script, {0, *VERIFY_CODES})
+
+
+def dc_ready_command(domain: str) -> guest.GuestCommand:
+    script = products._fill(DC_READY_SCRIPT, domain=products._q(domain), wait=str(DC_READY_WAIT))
+    return products.command("domain-dc-ready", script, {0, 30})
+
+
+def dc_ready(
+    session_for: Callable[[guest.GuestCredentials], object],
+    dc_login: guest.GuestCredentials,
+    p: JoinPlan,
+    deadline: float,
+) -> str:
+    """Once per forest, before its members join: the DC's own DNS answers for ``p.domain``.
+    "" when it does, else why not (scrubbed). Never raises."""
+    try:
+        session = session_for(dc_login)
+        session.wait_ready(deadline)
+        result, code = session.run(dc_ready_command(p.domain), deadline)
+    except Exception as exc:  # noqa: BLE001
+        return products.scrub(
+            f"domain controller {p.dc_name}: guest operations: {products._err(exc)}", dc_login.password, *p.hidden
+        )[:400]
+    if result == "ok" and code == 0:
+        return ""
+    return (
+        f"domain controller {p.dc_name} did not answer for {p.domain} in its own DNS within "
+        f"{DC_READY_WAIT}s of its roles ending ok ({result}, exit {code})"
+    )
 
 
 def outcome(p: JoinPlan | None, status: str, detail: str, domain: str = "") -> dict:

@@ -2721,6 +2721,9 @@ class VsphereAPIProvisioner(BaseProvisioner):
     def _domain_join_sync(self, si, plan, vm_id: str, deadline: float) -> dict:
         return domain_join.join(self._product_session(si, vm_id), plan, deadline)
 
+    def _dc_ready_sync(self, si, plan, dc_login, dc_vm_id: str, deadline: float) -> str:
+        return domain_join.dc_ready(self._product_session(si, dc_vm_id), dc_login, plan, deadline)
+
     async def _join_domain_members(self, si, vm_defs: list[dict], todo: list[dict], vms_out: list[dict],
                                    start: float, errors: list[str], warnings: list[str],
                                    gate: asyncio.Semaphore) -> None:
@@ -2728,10 +2731,21 @@ class VsphereAPIProvisioner(BaseProvisioner):
         forest-root DC is promoted, or not: then the member is not joined. Per VM, under the
         shared concurrency ``gate``: the join as the local Administrator (VSPHERE_DOMAIN_JOIN_TIMEOUT,
         never past VSPHERE_PROVISION_BUDGET), its reboot and membership check, then the VM's own
-        software. ``vms[].ad_join`` records the outcome; anything but ``ok`` is a range error
-        and a warning."""
+        software. Once per forest, before its first member, the DC's own DNS must answer for
+        the domain (``dc_ready``, VSPHERE_DOMAIN_JOIN_DC_READY_WAIT), so each member's own wait
+        can stay short. ``vms[].ad_join`` records the outcome; anything but ``ok`` is a range
+        error and a warning."""
         by_name = {v["name"]: v for v in vm_defs}
         built = {o["name"]: o for o in vms_out}
+        dc_checks: dict[str, asyncio.Task] = {}
+
+        def dc_check(plan) -> asyncio.Task:
+            if plan.dc_name not in dc_checks:
+                deadline = min(time.monotonic() + domain_join.DC_READY_WAIT + 120, self._budget_end or float("inf"))
+                dc_checks[plan.dc_name] = asyncio.ensure_future(asyncio.to_thread(
+                    self._dc_ready_sync, si, plan, by_name[plan.dc_name]["_guest"],
+                    built[plan.dc_name]["vm_id"], deadline))
+            return dc_checks[plan.dc_name]
 
         async def one(out: dict) -> None:
             vm_def = by_name[out["name"]]
@@ -2745,6 +2759,13 @@ class VsphereAPIProvisioner(BaseProvisioner):
                 if dc_state != "ok":
                     res = domain_join.outcome(plan, "skipped", f"domain controller {plan.dc_name} is not ready "
                                                                f"(ad-ds {dc_state or 'not built'})")
+            if plan is not None and res is None:
+                try:
+                    why = await dc_check(plan)
+                except Exception as exc:  # noqa: BLE001
+                    why = self._redact(exc, by_name[plan.dc_name])
+                if why:
+                    res = domain_join.outcome(plan, "skipped", why)
             if plan is not None and res is None:
                 async with gate:
                     now = time.monotonic()

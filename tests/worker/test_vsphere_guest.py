@@ -235,7 +235,9 @@ class TestWindowsClientAdministrator:
         commands = list(spec.identity.guiRunOnce.commandList)
         assert commands[0] == "net user Administrator /active:yes"
         assert any("AutoLogonCount /t REG_DWORD /d 0 /f" in c for c in commands)
-        assert any(c.startswith("reg delete") and "/v DefaultPassword /f" in c for c in commands)
+        # Deletes a plaintext DefaultPassword and can never fail, so the logoff after it runs.
+        assert any(c.startswith("cmd /c reg delete") and "/v DefaultPassword /f" in c and c.endswith("& exit 0")
+                   for c in commands)
         assert commands[-1] == "shutdown /l"  # the autologon session is logged off last
         assert all(self.PW not in c for c in commands)  # never a password on a command line
 

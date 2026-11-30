@@ -1545,6 +1545,8 @@ class TestProductSetup:
             events.append(("join", plan.name))
             return join_mod.outcome(plan, "ok", "joined")
 
+        monkeypatch.setattr(join_mod, "dc_ready", lambda session_for, dc_login, plan, deadline: "")
+
         monkeypatch.setattr(prov, "_roles_sync", roles_sync)
         monkeypatch.setattr(products_mod, "prepare", prepare)
         monkeypatch.setattr(products_mod, "run", run)
@@ -1852,8 +1854,13 @@ class TestDomainMembers:
         async def software(si, vm_defs, vms_out, start, errors, warnings=None, gate=None):
             events.extend(("software", o["name"]) for o in vms_out)
 
+        def dc_ready(session_for, dc_login, plan, deadline):
+            events.append(("dc_ready", plan.dc_name, dc_login.password.reveal()))
+            return state.get("dc_ready", "")
+
         monkeypatch.setattr(prov, "_roles_sync", roles_sync)
         monkeypatch.setattr(join_mod, "join", join)
+        monkeypatch.setattr(join_mod, "dc_ready", dc_ready)
         monkeypatch.setattr(prov, "_install_software", software)
         built = render.render_topology(MEMBER_TEMPLATE, RANGE_ID, MEMBER_IMAGES.get)
         template = {"name": "Member Range", "vms": built["vm_definitions"], "networks": built["network_definitions"]}
@@ -1886,7 +1893,27 @@ class TestDomainMembers:
         assert f"VM {R8}-ws01: domain join of corp.range.local failed: Add-Computer failed" in result.errors
         # Also a warning: the stored range output keeps warnings, not errors (range_alloc.stored_output).
         assert f"VM {R8}-ws01: domain join of corp.range.local failed: Add-Computer failed" in result.warnings
+        stored = range_alloc.stored_output("vsphere_api", RANGE_ID, result)  # what the range keeps and shows
+        assert any("domain join of corp.range.local failed" in w for w in stored["warnings"])
+        assert next(v for v in stored["vms"] if v["node_id"] == "ws01")["ad_join"]["status"] == "failed"
         assert _vm_out(result, "ws01")["ad_join"]["status"] == "failed"
+
+    def test_the_dc_is_asked_once_per_forest_before_any_join(self, flow, vc):
+        prov, template, events, state = flow
+        result = _run(prov.provision(RANGE_ID, template, {}))
+        dc_password = vc.vms[_vm_out(result, "dc01")["vm_id"]].guest_password("Administrator")
+        assert [e for e in events if e[0] == "dc_ready"] == [("dc_ready", f"{R8}-dc01", dc_password)]
+        names = [e[:2] for e in events]
+        assert names.index(("dc_ready", f"{R8}-dc01")) < min(i for i, e in enumerate(names) if e[0] == "join")
+
+    def test_a_dc_that_does_not_answer_skips_its_members_visibly(self, flow):
+        prov, template, events, state = flow
+        state["dc_ready"] = f"domain controller {R8}-dc01 did not answer for corp.range.local"
+        result = _run(prov.provision(RANGE_ID, template, {}))
+        assert result.status == "partial"
+        assert not [e for e in events if e[0] == "join"]
+        assert _vm_out(result, "files")["ad_join"]["status"] == "skipped"
+        assert any("did not answer for corp.range.local" in w for w in result.warnings)
 
     def test_a_dc_that_was_not_promoted_leaves_its_members_unjoined_and_says_so(self, flow):
         prov, template, events, state = flow
