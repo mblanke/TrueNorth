@@ -113,3 +113,13 @@ def test_a_build_with_a_failed_role_is_recorded_failed_with_its_vms_kept(task_en
     assert '"r-dc01"' in kw["output"] and '"r-ws01"' in kw["output"], "the built VMs must be recorded (kept)"
     assert not destroyed and not task_env["discarded"], "a failed role must not roll the build back"
     assert "greyspace" not in task_env, "a failed build is not handed to Greyspace"
+
+
+def test_a_role_that_could_not_run_at_all_fails_the_build():
+    """``skipped`` with no guest login, or with the time budget spent (vsphere_api._install_roles):
+    the forest was never made, unlike a skip by design."""
+    for detail in ("no guest login for this VM", "the provision time budget (VSPHERE_PROVISION_BUDGET=5400s) is spent"):
+        state, error = ra.build_outcome(
+            ProvisionResult(status="partial", vms=BUILT, errors=_role_errors("skipped", detail))
+        )
+        assert state == "failed" and "role ad-ds skipped" in error, detail

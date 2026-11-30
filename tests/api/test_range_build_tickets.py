@@ -42,6 +42,7 @@ nodes:
 """
 SECRET = "Pa55-w0rd-not-for-tickets"
 ROLE_ERROR = "VM r-dc01: role ad-ds failed (Install-ADDSForest Failure (exit 1))"
+JOIN_ERROR = "VM r-ws01: domain join of range.local skipped: domain controller r-dc01 is not ready"
 FAILED_OUTPUT = {
     "provider": "vsphere_api",
     "vms": [
@@ -85,10 +86,11 @@ def world(db_session):
     return w
 
 
-def _range(client, db, world) -> Range:
-    tmpl = Template(id=uuid.uuid4(), name="ad-lab", version="2.0", yaml=TEMPLATE_YAML, tenant_id=world["a"].id)
-    db.add(tmpl)
-    db.flush()
+def _range(client, db, world, tmpl: Template | None = None) -> Range:
+    if tmpl is None:
+        tmpl = Template(id=uuid.uuid4(), name="ad-lab", version="2.0", yaml=TEMPLATE_YAML, tenant_id=world["a"].id)
+        db.add(tmpl)
+        db.flush()
     act_as(world["instructor"])
     resp = client.post("/ranges", json={"name": "AD Range", "template_id": str(tmpl.id)})
     assert resp.status_code == 201, resp.text
@@ -109,10 +111,12 @@ def _worker_reports(db, rng, state: str, output: dict | None = None, error: str 
     db.commit()
 
 
-def _settle(client, rng) -> None:
-    """Anyone reading the range's operations settles them (range_ops.reconcile)."""
+def _pass(client, db_session, rng) -> None:
+    """Someone reads the range's operations (range_ops.reconcile settles them, and opens no
+    ticket), then the API's periodic pass runs."""
     resp = client.get(f"/ranges/{rng.id}/operations")
     assert resp.status_code == 200, resp.text
+    rbt.sweep(db_session)
 
 
 def _tickets(db, rng) -> list[Ticket]:
@@ -120,7 +124,7 @@ def _tickets(db, rng) -> list[Ticket]:
     return db.query(Ticket).filter(Ticket.range_id == rng.id).all()
 
 
-def _failed_build(client, db, world, error: str = f"1 role or domain-join failure(s): {ROLE_ERROR}"):
+def _failed_build(client, db, world, error: str = f"2 role or domain-join failure(s): {ROLE_ERROR}; {JOIN_ERROR}"):
     rng = _range(client, db, world)
     op_id = _provision(client, rng)
     _worker_reports(db, rng, "failed", FAILED_OUTPUT, error)
@@ -129,7 +133,7 @@ def _failed_build(client, db, world, error: str = f"1 role or domain-join failur
 
 def test_a_failed_role_build_opens_one_ticket_linked_to_the_range(client, db_session, world):
     rng, op_id = _failed_build(client, db_session, world)
-    _settle(client, rng)
+    _pass(client, db_session, rng)
     [t] = _tickets(db_session, rng)
     assert t.tenant_id == world["a"].id and t.range_id == rng.id
     assert (t.type, t.category, t.status, t.priority) == ("incident", "range", "open", "medium")
@@ -162,7 +166,7 @@ def test_a_failed_role_build_opens_one_ticket_linked_to_the_range(client, db_ses
 
 def test_the_same_deployment_seen_again_comments_instead_of_opening_another(client, db_session, world):
     rng, _ = _failed_build(client, db_session, world)
-    _settle(client, rng)
+    _pass(client, db_session, rng)
     rbt.sweep(db_session)
     rbt.sweep(db_session)
     [t] = _tickets(db_session, rng)
@@ -188,12 +192,12 @@ def test_a_later_successful_build_comments_once_on_the_open_failure_ticket(clien
         {"provider": "vsphere_api", "vms": [], "networks": []},
         "Build incomplete (0 VM(s) built): VM r-dc01: Cannot create clone: datastore is full",
     )
-    _settle(client, rng)
+    _pass(client, db_session, rng)
     op2 = _provision(client, rng)
     _worker_reports(db_session, rng, "ready", GOOD_OUTPUT)
-    _settle(client, rng)
+    _pass(client, db_session, rng)
     rbt.sweep(db_session)
-    _settle(client, rng)
+    _pass(client, db_session, rng)
     [t] = _tickets(db_session, rng)
     comments = db_session.query(TicketComment).filter(TicketComment.ticket_id == t.id).all()
     assert len(comments) == 1 and op2 in comments[0].body and "succeeded" in comments[0].body
@@ -204,7 +208,7 @@ def test_a_clean_build_opens_no_ticket(client, db_session, world):
     rng = _range(client, db_session, world)
     _provision(client, rng)
     _worker_reports(db_session, rng, "ready", GOOD_OUTPUT)
-    _settle(client, rng)
+    _pass(client, db_session, rng)
     rbt.sweep(db_session)
     assert _tickets(db_session, rng) == []
 
@@ -225,7 +229,7 @@ def test_a_booked_class_session_makes_it_high_priority(client, db_session, world
     db_session.commit()
     _provision(client, rng)
     _worker_reports(db_session, rng, "failed", FAILED_OUTPUT, ROLE_ERROR)
-    _settle(client, rng)
+    _pass(client, db_session, rng)
     [t] = _tickets(db_session, rng)
     assert t.priority == "high"
 
@@ -250,7 +254,7 @@ def test_a_range_that_fails_after_its_build_settled_ready_gets_a_ticket(client, 
     rng = _range(client, db_session, world)
     _provision(client, rng)
     _worker_reports(db_session, rng, "ready", GOOD_OUTPUT)
-    _settle(client, rng)
+    _pass(client, db_session, rng)
     _worker_reports(db_session, rng, "failed", GOOD_OUTPUT, "1 VM(s) built but not ready: VM r-dc01: no address")
     rbt.sweep(db_session)
     [t] = _tickets(db_session, rng)
@@ -261,10 +265,10 @@ def test_a_failed_destroy_opens_no_build_ticket(client, db_session, world):
     rng = _range(client, db_session, world)
     _provision(client, rng)
     _worker_reports(db_session, rng, "ready", GOOD_OUTPUT)
-    _settle(client, rng)
+    _pass(client, db_session, rng)
     assert client.post(f"/ranges/{rng.id}/destroy").status_code == 202
     _worker_reports(db_session, rng, "failed", None, "destroy timed out")
-    _settle(client, rng)
+    _pass(client, db_session, rng)
     rbt.sweep(db_session)
     assert _tickets(db_session, rng) == []
 
@@ -286,6 +290,120 @@ def test_the_ticket_never_carries_a_range_password(client, db_session, world):
         ],
     }
     _worker_reports(db_session, rng, "failed", leaky, f"VM r-dc01: role ad-ds failed (password {SECRET})")
-    _settle(client, rng)
+    _pass(client, db_session, rng)
     [t] = _tickets(db_session, rng)
     assert SECRET not in t.description and SECRET not in t.subject
+
+
+def test_a_rebuild_on_a_new_range_of_the_same_name_and_template_comments_on_the_old_ticket(client, db_session, world):
+    """A failed build that kept its VMs is destroyed, which ends that range row; a class seat
+    (or a person) builds it again as a new range with the same name and template."""
+    rng, _ = _failed_build(client, db_session, world)
+    _pass(client, db_session, rng)
+    [t] = _tickets(db_session, rng)
+    assert client.post(f"/ranges/{rng.id}/destroy").status_code == 202
+    _worker_reports(db_session, rng, "destroyed")
+    _pass(client, db_session, rng)
+    again = _range(client, db_session, world, tmpl=db_session.get(Range, rng.id).template)
+    op2 = _provision(client, again)
+    _worker_reports(db_session, again, "ready", GOOD_OUTPUT)
+    _pass(client, db_session, again)
+    _pass(client, db_session, again)
+    [c] = db_session.query(TicketComment).filter(TicketComment.ticket_id == t.id).all()
+    assert op2 in c.body and str(again.id) in c.body
+    assert _tickets(db_session, again) == []
+    # Another range of the same template but another name is not "the range".
+    other = _range(client, db_session, world, tmpl=db_session.get(Range, rng.id).template)
+    db_session.get(Range, other.id).name = "Another Range"
+    db_session.commit()
+    _provision(client, other)
+    _worker_reports(db_session, other, "ready", GOOD_OUTPUT)
+    _pass(client, db_session, other)
+    assert db_session.query(TicketComment).filter(TicketComment.ticket_id == t.id).count() == 1
+
+
+def test_a_read_alone_opens_no_ticket(client, db_session, world):
+    """Tickets are opened by the periodic pass only, never inside a request (lock order)."""
+    rng, _ = _failed_build(client, db_session, world)
+    assert client.get(f"/ranges/{rng.id}/operations").status_code == 200
+    assert _tickets(db_session, rng) == []
+
+
+def test_a_closed_ticket_gets_no_comment_when_the_deployment_is_seen_again(client, db_session, world):
+    rng, _ = _failed_build(client, db_session, world)
+    _pass(client, db_session, rng)
+    [t] = _tickets(db_session, rng)
+    t.status = "closed"
+    db_session.commit()
+    _worker_reports(db_session, rng, "failed", FAILED_OUTPUT, "1 VM(s) built but not ready: VM r-ws01: no address")
+    rbt.sweep(db_session)
+    assert db_session.query(TicketComment).filter(TicketComment.ticket_id == t.id).count() == 0
+    assert len(_tickets(db_session, rng)) == 1
+
+
+def test_many_newer_ready_ranges_do_not_crowd_out_a_failed_one(client, db_session, world):
+    rng, _ = _failed_build(client, db_session, world)
+    tmpl = db_session.get(Range, rng.id).template
+    for i in range(rbt.SWEEP_LIMIT + 5):
+        db_session.add(
+            Range(
+                id=uuid.uuid4(), name=f"busy {i}", template_id=tmpl.id, tenant_id=world["a"].id, state=RangeState.ready
+            )
+        )
+    db_session.commit()
+    rbt.sweep(db_session)
+    assert len(_tickets(db_session, rng)) == 1
+
+
+def _class_range(db, world, rng, *, booked: bool) -> None:
+    from app.classes.models import Class, ClassRange, ClassSession
+    from app.models import Course
+
+    course = Course(id=uuid.uuid4(), name="AD course", tenant_id=world["a"].id)
+    db.add(course)
+    db.flush()
+    today = datetime.now(UTC).date()
+    cls = Class(
+        tenant_id=world["a"].id,
+        name="Class",
+        course_id=course.id,
+        start_date=today,
+        end_date=today + timedelta(days=5),
+        lead_instructor_id=uuid.UUID(world["instructor"].id),
+    )
+    db.add(cls)
+    db.flush()
+    db.add(
+        ClassRange(
+            tenant_id=world["a"].id,
+            class_id=cls.id,
+            template_id=rng.template_id,
+            kind="shared",
+            seat_key="shared",
+            range_id=rng.id,
+        )
+    )
+    if booked:
+        now = datetime.now(UTC)
+        evt = ScheduledEvent(
+            name="Session",
+            tenant_id=world["a"].id,
+            state=EventState.scheduled,
+            start_time=now + timedelta(days=1),
+            end_time=now + timedelta(days=1, hours=3),
+        )
+        db.add(evt)
+        db.flush()
+        db.add(ClassSession(class_id=cls.id, event_id=evt.id, tenant_id=world["a"].id, range_mode="collective"))
+    db.commit()
+
+
+@pytest.mark.parametrize("booked, priority", [(True, "high"), (False, "medium")])
+def test_a_class_range_is_high_priority_only_with_a_session_booked(client, db_session, world, booked, priority):
+    rng = _range(client, db_session, world)
+    _class_range(db_session, world, rng, booked=booked)
+    _provision(client, rng)
+    _worker_reports(db_session, rng, "failed", FAILED_OUTPUT, ROLE_ERROR)
+    _pass(client, db_session, rng)
+    [t] = _tickets(db_session, rng)
+    assert t.priority == priority

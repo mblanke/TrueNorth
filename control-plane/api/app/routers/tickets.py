@@ -1152,7 +1152,11 @@ def list_activity(
     t = _ticket(db, ticket_id, user)
     rows = (
         db.query(TicketActivity)
-        .filter(TicketActivity.ticket_id == t.id, TicketActivity.tenant_id == t.tenant_id)
+        .filter(
+            TicketActivity.ticket_id == t.id,
+            TicketActivity.tenant_id == t.tenant_id,
+            TicketActivity.field != "range_build_seen",  # bookkeeping of app/range_build_tickets.py
+        )
         .order_by(TicketActivity.created_at)
         .all()
     )

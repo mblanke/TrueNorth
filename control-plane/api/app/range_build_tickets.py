@@ -8,21 +8,28 @@ with its VMs kept. Nobody was told. Here the API, which owns tickets, opens one.
 
 **Seam.** The API side, not the worker: the worker cannot import the API (ADR 0003), and
 ticket numbering, the default queue, the activity history and staff notifications live
-here. Two callers, both idempotent:
-
-* ``on_provision_settled``: ``range_ops.reconcile`` settled a provision operation (beside
-  the certification record and the credentials page). Immediate when anyone reads the range.
-* ``sweep``: the API's periodic range-operation pass (``range_ops.service._redispatch_once``).
-  Covers a build nobody looked at, and a range that failed after its build settled
-  ``ready`` (a later readiness check, worker/setup_reconcile.py).
+here. One caller, ``sweep``, the API's periodic range-operation pass
+(``range_ops.service._redispatch_once``, every RANGE_OP_REDISPATCH_SECONDS, 30 s by default;
+0 turns the pass, and so these tickets, off). Not ``range_ops.reconcile``: that runs inside
+requests, some holding the range's row lock (``accept``), and a ticket insert under the
+tenant's ticket lock waits on that row (its foreign key) while a user filing a ticket holds
+the lock: a deadlock. The pass holds no range lock, and takes the queue lock before the
+ticket lock, as ``POST /tickets`` does. It also sees a build nobody looked at, and a range
+that failed after its build settled ``ready`` (a later readiness check,
+worker/setup_reconcile.py).
 
 **One ticket per deployment.** A deployment is the provision ``RangeOperation`` the build ran
 under (the certification record's ``deployment_id``); a rebuild is a new one. The ticket is
 found again by an activity row (``field = range_build_failed``, ``new_value`` = the
 deployment id): activity is append-only and no endpoint edits it, unlike the description or
-labels. Seen again with a different failure (``range_build_seen``: a digest of it), the ticket
-gets a comment; seen again unchanged, nothing. A later successful build of the range comments
-once on its newest open failure ticket and leaves it open (staff close it).
+labels. Seen again with a different failure (``range_build_seen``: a digest of it, not listed
+by the API), an open ticket gets a comment; seen again unchanged, nothing.
+
+**A later successful build** comments once on the newest open failure ticket of "the range":
+the same range row, or a range of the same tenant with the same name and template. A range
+whose failed build kept its VMs must be destroyed, which ends that row; its rebuild (a class
+seat built again, a range created again under its name) is a new row. The ticket stays open
+(staff close it).
 
 **Who.** Reported by the system identity (range_credentials.service.SYSTEM_ACTOR, not a user
 row); its activity and comments carry that id. Staff of the range's tenant get the bell.
@@ -33,8 +40,11 @@ queue, the earlier ticket, the class booking, the credentials masked out of the 
 **No secrets.** The worker redacts its errors where it makes them; the range's own passwords
 are masked again here (range_credentials.accounts._mask) before anything is written.
 
-**Failure.** A ticket that cannot be written never fails the read or the pass that found it:
-a savepoint, a log line with the error's type, and the next pass tries again.
+**Failure.** A ticket that cannot be written never fails the pass: a savepoint, a log line
+with the error's type, and the next pass tries again.
+
+Not covered: Student lab builds (lab_sessions) run without a range operation, so they have
+no deployment and get no ticket; a lab tears its failed range down itself.
 """
 
 from __future__ import annotations
@@ -42,9 +52,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -61,29 +72,23 @@ SYSTEM_NAME = "TrueNorth (automatic)"
 CLOSED = ("resolved", "closed")
 SWEEP_WINDOW = timedelta(hours=24)  # ranges whose state changed this recently are looked at
 SWEEP_LIMIT = 200
+# A range written this close to its ticket's last look is looked at again: its updated_at is the
+# writer's transaction start (whole seconds on SQLite), which can precede a look it raced.
+SEEN_MARGIN = timedelta(seconds=60)
 MAX_ERROR_LINES = 60
 
 
-# ── Hooks ────────────────────────────────────────────────────────────────────
-def on_provision_settled(db: Session, rng: Range, op, outcome: str) -> None:
-    """range_ops.reconcile: provision ``op`` reached ``outcome``. Does not commit."""
-    if outcome == "failed":
-        _guarded(db, rng, op, failed)
-    elif outcome == "succeeded":
-        _guarded(db, rng, op, succeeded)
-
-
+# ── The periodic pass ────────────────────────────────────────────────────────
 def sweep(db: Session, *, now: datetime | None = None, limit: int = SWEEP_LIMIT) -> int:
-    """The periodic pass: every range ``failed`` or ``ready`` whose state changed within
-    ``SWEEP_WINDOW`` and whose newest operation is a provision gets what the hooks give it.
-    Commits. Returns how many ranges it looked at."""
-    from .range_ops import RangeOperation
-
+    """Open or update the ticket of every range ``failed`` within ``SWEEP_WINDOW`` whose newest
+    operation is a provision; then comment on open failure tickets whose range was since built
+    ``ready``. Commits after each range. Returns how many ranges it acted on."""
     since = (now or datetime.now(UTC)) - SWEEP_WINDOW
-    rows = (
+    acted = 0
+    failed_rows = (
         db.query(Range)
         .filter(
-            Range.state.in_([RangeState.failed, RangeState.ready]),
+            Range.state == RangeState.failed,
             Range.updated_at >= since,
             Range.tenant_id.isnot(None),
             Range.deleted_at.is_(None),
@@ -92,32 +97,114 @@ def sweep(db: Session, *, now: datetime | None = None, limit: int = SWEEP_LIMIT)
         .limit(limit)
         .all()
     )
-    for rng in rows:
-        op = (
-            db.query(RangeOperation)
-            .filter(RangeOperation.range_id == rng.id, RangeOperation.tenant_id == rng.tenant_id)
-            .order_by(RangeOperation.generation.desc())
-            .first()
-        )
+    newest = _newest_ops(db, failed_rows)
+    seen = _last_seen(db, [op.id for op in newest.values()])
+    for rng in failed_rows:
+        op = newest.get(rng.id)
         if op is None or op.action != "provision" or _abandoned(op):
             continue  # a failed destroy, stop or start is not a build failure; an abandon is a person's call
-        _guarded(db, rng, op, failed if rng.state == RangeState.failed else succeeded)
+        last = seen.get(str(op.id))
+        if last is not None and rng.updated_at and _aware(last) >= _aware(rng.updated_at) + SEEN_MARGIN:
+            continue  # nothing recorded on the range since its ticket was last written
+        acted += _guarded(db, rng, op, failed)
         db.commit()
-    return len(rows)
+    for rng in _rebuilt(db, since, limit):
+        op = _newest_ops(db, [rng]).get(rng.id)
+        if op is not None and op.action == "provision" and op.status != "failed":
+            acted += _guarded(db, rng, op, succeeded)
+            db.commit()
+    return acted
+
+
+def _aware(at: datetime | None) -> datetime | None:
+    return at.replace(tzinfo=UTC) if at is not None and at.tzinfo is None else at  # SQLite: naive UTC
+
+
+def _newest_ops(db: Session, rows: list[Range]) -> dict:
+    """Each range's newest operation (highest generation), in one query."""
+    from .range_ops import RangeOperation
+
+    if not rows:
+        return {}
+    ops = (
+        db.query(RangeOperation)
+        .filter(RangeOperation.range_id.in_([r.id for r in rows]))
+        .order_by(RangeOperation.range_id, RangeOperation.generation)
+        .all()
+    )
+    tenants = {r.id: r.tenant_id for r in rows}
+    return {op.range_id: op for op in ops if op.tenant_id == tenants.get(op.range_id)}  # last wins: the newest
+
+
+def _last_seen(db: Session, op_ids: list) -> dict[str, datetime]:
+    """When the ticket of each failed deployment was last written (its newest seen row)."""
+    if not op_ids:
+        return {}
+    tickets = dict(
+        db.query(TicketActivity.ticket_id, TicketActivity.new_value)
+        .filter(TicketActivity.field == FAILED_FIELD, TicketActivity.new_value.in_([str(i) for i in op_ids]))
+        .all()
+    )
+    if not tickets:
+        return {}
+    rows = (
+        db.query(TicketActivity.ticket_id, func.max(TicketActivity.created_at))
+        .filter(TicketActivity.ticket_id.in_(list(tickets)), TicketActivity.field == SEEN_FIELD)
+        .group_by(TicketActivity.ticket_id)
+        .all()
+    )
+    return {tickets[tid]: at for tid, at in rows if at is not None}
+
+
+def _rebuilt(db: Session, since: datetime, limit: int) -> list[Range]:
+    """Ranges ``ready`` within the window that share a lineage (same tenant, and the same row or
+    the same name and template) with a range whose failure ticket is still open."""
+    open_lineages = (
+        db.query(Range.tenant_id, Range.name, Range.template_id)
+        .join(Ticket, Ticket.range_id == Range.id)
+        .join(TicketActivity, TicketActivity.ticket_id == Ticket.id)
+        .filter(
+            Ticket.tenant_id == Range.tenant_id,
+            Ticket.deleted_at.is_(None),
+            Ticket.status.notin_(CLOSED),
+            TicketActivity.tenant_id == Ticket.tenant_id,
+            TicketActivity.field == FAILED_FIELD,
+        )
+        .distinct()
+        .limit(limit)
+        .all()
+    )
+    out: list[Range] = []
+    for tid, name, template_id in open_lineages:
+        out += (
+            db.query(Range)
+            .filter(
+                Range.tenant_id == tid,
+                Range.name == name,
+                Range.template_id == template_id,
+                Range.state == RangeState.ready,
+                Range.updated_at >= since,
+                Range.deleted_at.is_(None),
+            )
+            .all()
+        )
+    return out
 
 
 def _abandoned(op) -> bool:
     return isinstance(op.error, dict) and op.error.get("code") == "abandoned"
 
 
-def _guarded(db: Session, rng: Range, op, fn) -> None:
+def _guarded(db: Session, rng: Range, op, fn) -> int:
     if rng.tenant_id is None:
-        return
+        return 0
     try:
         with db.begin_nested():
             fn(db, rng, op)
-    except Exception as exc:  # noqa: BLE001 — never fail the read or the pass; the next pass retries
+        return 1
+    except Exception as exc:  # noqa: BLE001 — never fail the pass; the next pass retries
         logger.warning("range %s: build ticket for deployment %s not written (%s)", rng.id, op.id, type(exc).__name__)
+        return 0
 
 
 # ── Failure ──────────────────────────────────────────────────────────────────
@@ -126,15 +213,20 @@ def failed(db: Session, rng: Range, op) -> Ticket | None:
     from .routers import tickets as tk
 
     tid = rng.tenant_id
-    tk._tenant_lock(db, f"tickets:{tid}")  # one opener per tenant at a time (Postgres): no duplicate
-    details = _details(db, rng, op)
+    # The lock order of POST /tickets: the queue's, then the numbering's (one opener per tenant
+    # at a time on Postgres, so no duplicate). The queue is made now if the tenant has none.
+    queue = tk.default_queue_for(db, tid)
+    tk._tenant_lock(db, f"tickets:{tid}")
+    details = _details(rng)
     digest = hashlib.sha256(json.dumps([rng.error_message or "", details["lines"]]).encode()).hexdigest()[:32]
     t = _ticket_of(db, tid, rng.id, FAILED_FIELD, str(op.id))
     if t is not None:
-        if t.deleted_at is not None or _last(db, t, SEEN_FIELD) == digest:
-            return t
-        _comment(db, t, "The same deployment was seen failing again:\n\n" + _errors_text(details))
-        _log(db, t, SEEN_FIELD, digest)
+        if t.deleted_at is not None:
+            return t  # staff deleted it: not brought back
+        if t.status not in CLOSED and _last(db, t, SEEN_FIELD) != digest:
+            what = f" ({details['summary']})" if details["summary"] else ""
+            _comment(db, t, f"The same deployment was seen failing again{what}:\n\n" + _errors_text(details))
+        _log(db, t, SEEN_FIELD, digest)  # looked at now: the pass skips it until the range changes again
         return t
 
     t = Ticket(
@@ -146,7 +238,7 @@ def failed(db: Session, rng: Range, op) -> Ticket | None:
         subject=_subject(rng, details)[:500],
         description=_mask(db, rng, _body(rng, op, details)),
         range_id=rng.id,
-        queue_id=tk.default_queue_for(db, tid).id,
+        queue_id=queue.id,
         status="open",
     )
     t.subject = _mask(db, rng, t.subject)
@@ -179,9 +271,11 @@ def succeeded(db: Session, rng: Range, op) -> Ticket | None:
     t = (
         db.query(Ticket)
         .join(TicketActivity, TicketActivity.ticket_id == Ticket.id)
+        .join(Range, Range.id == Ticket.range_id)
         .filter(
             Ticket.tenant_id == tid,
-            Ticket.range_id == rng.id,
+            Range.tenant_id == tid,
+            or_(Range.id == rng.id, and_(Range.name == rng.name, Range.template_id == rng.template_id)),
             Ticket.deleted_at.is_(None),
             Ticket.status.notin_(CLOSED),
             TicketActivity.tenant_id == tid,
@@ -193,28 +287,26 @@ def succeeded(db: Session, rng: Range, op) -> Ticket | None:
     )
     if t is None:
         return None
+    tk.default_queue_for(db, tid)  # the lock order of POST /tickets
     tk._tenant_lock(db, f"tickets:{tid}")
     if _has(db, t, SUCCEEDED_FIELD, str(op.id)):
         return t
     _comment(
         db,
         t,
-        f"A later build of this range succeeded (deployment {op.id}). The range is ready. "
-        "This ticket stays open until staff close it.",
+        f"A later build succeeded: range {rng.name or rng.id} (/ranges/{rng.id}), deployment {op.id}, is "
+        "ready. This ticket stays open until staff close it.",
     )
     _log(db, t, SUCCEEDED_FIELD, str(op.id))
     return t
 
 
 # ── What the ticket says ─────────────────────────────────────────────────────
-def _output(db: Session, rng: Range, op) -> dict:
-    """The output this deployment wrote, else the range's (a build that failed before it wrote
-    leaves the previous one: certification.build_output tells them apart)."""
-    from .range_certification import service as certification
+_VM_ITEM = re.compile(r"^VM (?P<vm>[^:]+): (?P<what>.+)$", re.S)
+_HEADER = re.compile(r"^(?P<summary>[^:]*?): (?=VM [^:]+: )")
 
-    record = certification.record_for_deployment(db, rng.tenant_id, op.id)
-    if record is not None:
-        return certification.build_output(rng, record)
+
+def _output(rng: Range) -> dict:
     try:
         out = json.loads(rng.provisioner_output or "{}")
     except (TypeError, ValueError):
@@ -222,38 +314,31 @@ def _output(db: Session, rng: Range, op) -> dict:
     return out if isinstance(out, dict) else {}
 
 
-def _details(db: Session, rng: Range, op) -> dict:
-    out = _output(db, rng, op)
+def _details(rng: Range) -> dict:
+    """The failure as the worker decided it: its ``error_message`` (worker/range_alloc.
+    build_outcome: every blocking item, ``VM <name>: ...``, after a one-line summary) grouped
+    per VM, and the stored build timings."""
+    items = [i.strip() for i in (rng.error_message or "").split("; ") if i.strip()]
+    summary = ""
+    if items and (head := _HEADER.match(items[0])):
+        summary, items[0] = head["summary"], items[0][head.end() :]
     per_vm: dict[str, list[str]] = {}
-    not_ready = {str(n) for n in out.get("not_ready") or []}
-    for vm in out.get("vms") or []:
-        if not isinstance(vm, dict):
-            continue
-        name = str(vm.get("name") or vm.get("vm_id") or "?")
-        lines = per_vm.setdefault(name, [])
-        if name in not_ready:
-            lines.append("not ready")
-        for rid, st in (vm.get("roles") or {}).items():
-            if isinstance(st, dict) and st.get("status") not in ("ok", "pending", "running"):
-                lines.append(f"role {rid} {st.get('status')} ({st.get('detail') or ''})")
-        join = vm.get("ad_join")
-        if isinstance(join, dict) and join.get("status") != "ok":
-            lines.append(
-                f"domain join of {join.get('domain') or 'the range domain'} {join.get('status')}: "
-                f"{join.get('detail') or ''}"
-            )
-        login = vm.get("template_login")
-        if isinstance(login, dict) and login.get("status") == "accepted":
-            lines.append("the golden template's password still logs in")
-    per_vm = {k: v for k, v in per_vm.items() if v}
-    lines = [f"VM {vm}: {line}" for vm, items in per_vm.items() for line in items][:MAX_ERROR_LINES]
-    return {"per_vm": per_vm, "lines": lines, "timings": out.get("timings") or {}}
+    for item in items[:MAX_ERROR_LINES]:
+        m = _VM_ITEM.match(item)
+        per_vm.setdefault(m["vm"] if m else "(range)", []).append(m["what"] if m else item)
+    lines = [f"VM {vm}: {line}" if vm != "(range)" else line for vm, its in per_vm.items() for line in its]
+    timings = _output(rng).get("timings")
+    return {
+        "summary": summary,
+        "per_vm": per_vm,
+        "lines": lines,
+        "timings": timings if isinstance(timings, dict) else {},
+    }
 
 
 def _first_failure(rng: Range, details: dict) -> str:
-    if details["lines"]:
-        return details["lines"][0]
-    return (rng.error_message or "the build failed").split("; ")[0]
+    first = details["lines"][0] if details["lines"] else "the build failed"
+    return f"{details['summary']}: {first}" if details["summary"] else first
 
 
 def _subject(rng: Range, details: dict) -> str:
@@ -262,7 +347,7 @@ def _subject(rng: Range, details: dict) -> str:
 
 def _errors_text(details: dict) -> str:
     if not details["per_vm"]:
-        return "No per-VM detail was recorded; see the build error above."
+        return "No error was recorded."
     return "\n".join(
         f"- {vm}:\n" + "\n".join(f"    - {line}" for line in items) for vm, items in details["per_vm"].items()
     )
@@ -287,10 +372,7 @@ def _body(rng: Range, op, details: dict) -> str:
             f"- Range: {rng.name or ''} (/ranges/{rng.id})",
             f"- Template: {template}",
             f"- Deployment: {op.id}",
-            "",
-            "Build error:",
-            "",
-            (rng.error_message or "(none recorded)")[:4000],
+            f"- Outcome: {details['summary'] or 'failed'}",
             "",
             "Errors per VM:",
             "",
@@ -329,9 +411,9 @@ def _mask(db: Session, rng: Range, text: str) -> str:
 
 # ── Priority ─────────────────────────────────────────────────────────────────
 def _class_booked(db: Session, rng: Range) -> bool:
-    """A class session is booked on the range: a booking that holds it and has not ended, or
-    a class's range (seat or shared) not torn down."""
-    from .classes.models import ClassRange
+    """A class session is booked on the range: a booking that holds it and has not ended, or a
+    class's range (seat or shared, not torn down) whose class has such a session booked."""
+    from .classes.models import ClassRange, ClassSession
     from .scheduler.lifecycle import HOLDING
     from .scheduler.models import ScheduledEvent
 
@@ -349,7 +431,17 @@ def _class_booked(db: Session, rng: Range) -> bool:
         return True
     return (
         db.query(ClassRange.id)
-        .filter(ClassRange.tenant_id == rng.tenant_id, ClassRange.range_id == rng.id, ClassRange.torn_down_at.is_(None))
+        .join(ClassSession, ClassSession.class_id == ClassRange.class_id)
+        .join(ScheduledEvent, ScheduledEvent.id == ClassSession.event_id)
+        .filter(
+            ClassRange.tenant_id == rng.tenant_id,
+            ClassRange.range_id == rng.id,
+            ClassRange.torn_down_at.is_(None),
+            ClassSession.tenant_id == rng.tenant_id,
+            ScheduledEvent.tenant_id == rng.tenant_id,
+            ScheduledEvent.state.in_(HOLDING),
+            ScheduledEvent.end_time > func.now(),
+        )
         .first()
     ) is not None
 
