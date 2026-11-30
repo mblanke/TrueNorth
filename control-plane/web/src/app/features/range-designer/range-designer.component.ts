@@ -12,6 +12,7 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSliderModule } from '@angular/material/slider';
 import { MatDividerModule } from '@angular/material/divider';
+import { MatMenuModule } from '@angular/material/menu';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import {
   MatDialog,
@@ -243,6 +244,7 @@ export class TextPromptDialogComponent {
     MatTooltipModule,
     MatSliderModule,
     MatDividerModule,
+    MatMenuModule,
     MatSnackBarModule,
     MatDialogModule,
     FilterCategoryPipe,
@@ -368,25 +370,28 @@ export class TextPromptDialogComponent {
                   matTooltip="Make this diagram the topology the range provisions (VMs, OS, specs, VLANs)">
             <mat-icon>account_tree</mat-icon> Save topology
           </button>
-          <button mat-stroked-button [routerLink]="['/topology-3d']" [queryParams]="{ range: rangeId() }"
-                  [disabled]="!rangeId()" matTooltip="View the saved diagram in 3D">
-            <mat-icon>3d_rotation</mat-icon> View in 3D
+          <button mat-stroked-button class="more-btn" [matMenuTriggerFor]="moreMenu" aria-label="More actions">
+            More <mat-icon iconPositionEnd>expand_more</mat-icon>
           </button>
-          <button mat-stroked-button (click)="exportTopology('yaml')"
-                  matTooltip="Download the provisionable template as YAML">
-            <mat-icon>download</mat-icon> Export YAML
-          </button>
-          <button mat-stroked-button (click)="exportTopology('json')"
-                  matTooltip="Download the provisionable template as JSON">
-            <mat-icon>data_object</mat-icon> Export JSON
-          </button>
-          <button mat-stroked-button (click)="importYaml()" [disabled]="importingYaml()"
-                  matTooltip="Load a range template YAML (such as an exported one) onto the canvas">
-            <mat-icon>upload</mat-icon> {{ importingYaml() ? 'Validating…' : 'Import YAML' }}
-          </button>
-          <button mat-stroked-button (click)="importNmap()" class="nmap-btn">
-            <mat-icon>radar</mat-icon> Import Nmap
-          </button>
+          <mat-menu #moreMenu="matMenu" xPosition="before">
+            <a mat-menu-item [routerLink]="['/topology-3d']" [queryParams]="{ range: rangeId() }" [disabled]="!rangeId()">
+              <mat-icon>3d_rotation</mat-icon><span>View in 3D</span>
+            </a>
+            <mat-divider></mat-divider>
+            <button mat-menu-item (click)="exportTopology('yaml')">
+              <mat-icon>download</mat-icon><span>Export YAML</span>
+            </button>
+            <button mat-menu-item (click)="exportTopology('json')">
+              <mat-icon>data_object</mat-icon><span>Export JSON</span>
+            </button>
+            <mat-divider></mat-divider>
+            <button mat-menu-item (click)="importYaml()" [disabled]="importingYaml()">
+              <mat-icon>upload</mat-icon><span>{{ importingYaml() ? 'Validating…' : 'Import YAML' }}</span>
+            </button>
+            <button mat-menu-item (click)="importNmap()">
+              <mat-icon>radar</mat-icon><span>Import Nmap</span>
+            </button>
+          </mat-menu>
         </div>
         <div class="shortcut-hint">
           Ctrl+S save &middot; Ctrl+Z undo &middot; Ctrl+Y redo &middot; Ctrl+D duplicate &middot;
@@ -683,20 +688,27 @@ export class TextPromptDialogComponent {
     }
     .canvas-toolbar {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 12px;
+      gap: 8px;
+      row-gap: 6px;
       padding: 8px 16px;
       background: var(--bg-secondary);
       border-bottom: 1px solid var(--border);
     }
+    .canvas-toolbar .mat-mdc-button-base { white-space: nowrap; }
     .canvas-title { color: var(--text-primary); font-weight: 600; font-size: 15px; }
     .canvas-info { color: var(--text-muted); font-size: 12px; }
     .canvas-toolbar .spacer { flex: 1; }
-    .canvas-toolbar button {
-      color: var(--accent) !important;
-      border-color: var(--border) !important;
+    /* Outlined and icon buttons take the accent; the filled primary button keeps its own
+       contrasting label (an !important accent here made "Save topology" unreadable). */
+    .canvas-toolbar .mat-mdc-outlined-button,
+    .canvas-toolbar .mat-mdc-icon-button {
+      color: var(--accent);
+      border-color: var(--border);
       font-size: 13px;
     }
+    .canvas-toolbar .mat-mdc-unelevated-button { font-size: 13px; }
     .canvas-stage {
       position: relative;
       flex: 1;
