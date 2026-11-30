@@ -461,7 +461,10 @@
 - PR opened, not merged. Not run on hardware.
 - Open:
   - a failed join records the range `ready`, as a failed role already does (build_outcome);
-  - firewall rules in large-enterprise and red-team will fail some joins;
+  - firewall rules in large-enterprise and red-team keep some members from their DC: since the
+    review fix, render.py does not join them (`ad_join_blocked`, a range warning). Large-enterprise
+    server_vlan, management and cloud_hybrid, and red-team target_db, stay in the workgroup until
+    the templates get AD rules (owner's call; ca01, aadconnect01 and the products there still fail);
   - joined members lose non-AD DNS (no forwarder on the DC);
   - the on-site Windows 11 checklist is in runbook §7.4.
 - Next: at the office, build medium-enterprise and run the runbook §7.4 checks.

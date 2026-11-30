@@ -328,6 +328,110 @@ def test_a_member_on_an_isolated_zone_without_its_dc_is_not_joined():
     assert not joined & {"historian01", "hmi01", "hmi02", "eng-ws01"}
 
 
+AD_RULE = {
+    "src": "user",
+    "dst": "srv",
+    "action": "allow",
+    "ports": [53, 88, 123, 135, 389, 445, 464, 636, "49152-65535"],
+}
+
+
+@pytest.mark.parametrize(
+    ("rules", "blocked"),
+    [
+        ([], []),  # no rules: every zone to every zone
+        ([{"src": "user", "dst": "srv", "action": "allow"}], []),  # no ports: every port
+        ([{"src": "user", "dst": "*", "action": "allow"}], []),
+        ([{"src": "any", "dst": "srv", "action": "allow"}], []),
+        ([AD_RULE], []),  # small-enterprise / red-vs-blue's AD rule
+        ([{"src": "srv", "dst": "user", "action": "allow"}], list(render.AD_JOIN_PORTS)),  # other way
+        ([{"src": "user", "dst": "srv", "action": "allow", "ports": [80, 443, 445, 389]}], [53, 88, 135, 49152]),
+        ([{"src": "user", "dst": "srv", "action": "deny"}, AD_RULE], list(render.AD_JOIN_PORTS)),  # first match
+        ([{"src": "user", "dst": "srv", "action": "mirror"}], []),  # SPAN only: no filter rule
+        ([{"src": "x", "dst": "y", "action": "allow"}], list(render.AD_JOIN_PORTS)),  # default deny
+    ],
+)
+def test_zone_blocks_reads_the_rules_as_the_range_firewall_builds_them(rules, blocked):
+    assert render.zone_blocks(rules, "user", "srv") == blocked
+    assert render.zone_blocks(rules, "srv", "srv") == []  # one zone, no firewall between
+
+
+def test_a_member_the_firewall_keeps_from_its_dc_is_not_joined_and_says_why():
+    vlans = [
+        {"id": 10, "name": "srv", "cidr": "10.0.10.0/24"},
+        {"id": 20, "name": "user", "cidr": "10.0.20.0/24"},
+        {"id": 30, "name": "db", "cidr": "10.0.30.0/24"},
+    ]
+    rules = [AD_RULE, {"src": "srv", "dst": "db", "action": "allow"}]
+    vms = _render(
+        [
+            {"id": "dc01", "os": WS22, "vlan": "srv", "services": ["active_directory"]},
+            {"id": "ws01", "os": "windows-11", "vlan": "user"},
+            {"id": "sql01", "os": WS22, "vlan": "db"},
+        ],
+        network={"vlans": vlans, "firewall_rules": rules},
+    )
+    assert vms["ws01"]["ad_join"] == "range.local" and "ad_join_blocked" not in vms["ws01"]
+    assert "ad_join" not in vms["sql01"]
+    assert vms["sql01"]["ad_join_blocked"] == (
+        "not joined to range.local: the range firewall does not pass 53, 88, 135, 389, 445, 49152 "
+        "from zone db to the domain controller's zone srv (template firewall_rules)"
+    )
+
+
+def test_the_shipped_templates_join_only_members_their_firewall_lets_reach_the_dc():
+    """Review of #609: large-enterprise server_vlan, management and cloud_hybrid, and red-team
+    target_db, have no rule to their DC's zone; those joins could only time out."""
+
+    def render_shipped(name):
+        tpl = yaml.safe_load((ROOT / f"content/ranges/{name}/template.yaml").read_text())
+        return {v["node_id"]: v for v in render.render_topology(tpl, "ab12cd34", lambda _: "t")["vm_definitions"]}
+
+    large = render_shipped("large-enterprise")
+    blocked = {n for n, v in large.items() if v.get("ad_join_blocked")}
+    # The products in server_vlan (exch01, sp01, sccm01) are flagged too: their own setup joins.
+    assert blocked == {
+        "jump01",
+        "sql01",
+        "sql02",
+        "erp01",
+        "ca01",
+        "wsus01",
+        "aadconnect01",
+        "appproxy01",
+        "exch01",
+        "sp01",
+        "sccm01",
+    }
+    # A role that needs the domain keeps ad_join; a plain member is left in the workgroup.
+    assert {n for n in blocked if large[n].get("ad_join")} == {"ca01", "aadconnect01", "exch01", "sp01", "sccm01"}
+    assert not blocked & {v["node_id"] for v in dj.members(list(large.values()))}
+    assert {v["node_id"] for v in dj.members(list(large.values()))} == {
+        "fs01",
+        "print01",
+        *(f"ws{i:02d}" for i in range(1, 11)),
+        "fs02",
+    }
+    red = render_shipped("red-team")
+    assert {n for n, v in red.items() if v.get("ad_join_blocked")} == {"t-sql01"}
+    assert red["p-jump02"]["ad_join"] == "targetcorp.local"  # pivot-all passes everything
+    for name in ("medium-enterprise", "small-enterprise", "red-vs-blue", "soc-training", "greyspace-internet"):
+        assert not [n for n, v in render_shipped(name).items() if v.get("ad_join_blocked")], name
+
+
+def test_record_blocked_gives_the_vm_an_outcome_and_the_range_a_warning():
+    defs = [
+        {"name": "r-sql01", "ad_join_blocked": "not joined to x.local: ..."},
+        {"name": "r-ws01", "ad_join": "x.local"},
+    ]
+    out = [{"name": "r-sql01"}, {"name": "r-ws01"}]
+    warnings: list[str] = []
+    dj.record_blocked(defs, out, warnings)
+    assert out[0]["ad_join"] == {"status": "not_joined", "detail": "not joined to x.local: ..."}
+    assert "ad_join" not in out[1]
+    assert warnings == ["VM r-sql01: not joined to x.local: ..."]
+
+
 def test_ad_join_may_name_the_domain():
     vms = _render(
         [

@@ -1885,6 +1885,20 @@ class TestDomainMembers:
         dumped = json.dumps(result.__dict__, default=str)
         assert dc_password not in dumped and ws_password not in dumped
 
+    def test_a_member_the_firewall_keeps_from_its_dc_is_not_joined_but_the_range_is_told(self, flow):
+        """render.py ``ad_join_blocked`` (review of #609): no join that could only time out,
+        no range error, but a warning and ``vms[].ad_join`` say why; its software still runs."""
+        prov, template, events, _ = flow
+        files = next(v for v in template["vms"] if v["name"] == f"{R8}-files")
+        files.pop("ad_join")
+        files["ad_join_blocked"] = "not joined to corp.range.local: the range firewall does not pass 53"
+        result = _run(prov.provision(RANGE_ID, template, {}))
+        assert result.status == "ok", result.errors
+        assert {e[1] for e in events if e[0] == "join"} == {f"{R8}-ws01"}
+        assert ("software", f"{R8}-files") in events
+        assert _vm_out(result, "files")["ad_join"] == {"status": "not_joined", "detail": files["ad_join_blocked"]}
+        assert any(w.startswith(f"VM {R8}-files: not joined to corp.range.local") for w in result.warnings)
+
     def test_a_failed_join_is_a_range_error_not_a_quiet_ready(self, flow):
         prov, template, _, state = flow
         state["join"] = "failed"

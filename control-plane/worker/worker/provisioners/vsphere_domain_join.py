@@ -6,7 +6,9 @@ Site, 2026-11-30 (medium-enterprise range): the file server stayed in workgroup 
 the firewall as its DNS server, and the workstations were never joined. Only the product
 images (vsphere_products.py) joined a domain. Now every Windows VM render.py gives
 ``ad_join`` (every Windows node of a template whose DC creates that domain, not the DC,
-unless the node says ``ad_join: false``) joins it here, unless a product setup joins it.
+unless the node says ``ad_join: false``, or the template's firewall does not pass the join's
+ports to the DC: ``ad_join_blocked``, recorded by ``record_blocked``) joins it here, unless a
+product setup joins it.
 
 Order (vsphere_api.py ``_join_domain_members``): after every VM's Windows Server roles, so the
 forest-root DC of the domain has been promoted (and, with the forest-promotion fix, rebooted
@@ -108,7 +110,7 @@ def _forest_roots(vm_defs: list[dict]) -> set[str]:
 
 def members(vm_defs: list[dict]) -> list[dict]:
     """The Windows VMs joined here: an ``ad_join`` whose forest root is in the range, not a DC,
-    not a staged product image (vsphere_products joins those itself)."""
+    not a staged product image (vsphere_products joins those itself), not ``ad_join_blocked``."""
     roots = _forest_roots(vm_defs)
     return [
         v
@@ -118,7 +120,19 @@ def members(vm_defs: list[dict]) -> list[dict]:
         and infra.os_family(v) == "windows"
         and "ad-ds" not in (v.get("roles") or [])
         and not products.needs_setup(v)
+        and not v.get("ad_join_blocked")  # the range firewall keeps it from its DC (render.py)
     ]
+
+
+def record_blocked(vm_defs: list[dict], vms_out: list[dict], warnings: list[str]) -> None:
+    """``vms[].ad_join = {status: not_joined, detail}`` and a warning for each VM render.py
+    kept out of its domain because the template's firewall does not pass the join's ports
+    (``ad_join_blocked``)."""
+    why = {str(v.get("name")): str(v["ad_join_blocked"]) for v in vm_defs if v.get("ad_join_blocked")}
+    for out in vms_out:
+        if out.get("name") in why:
+            out["ad_join"] = {"status": "not_joined", "detail": why[out["name"]][:400]}
+            warnings.append(f"VM {out['name']}: {why[out['name']]}")
 
 
 def _first_ip(vm_def: dict) -> str:

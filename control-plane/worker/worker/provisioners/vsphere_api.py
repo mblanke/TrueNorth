@@ -1919,6 +1919,10 @@ class VsphereAPIProvisioner(BaseProvisioner):
                         # Plain Windows domain members: joined (after the DC), then their software.
                         joining = {v["name"] for v in domain_join.members(vm_defs)}
                         members = [o for o in usable if o["name"] in joining]
+                        # Members render.py did not join: the range firewall does not pass the
+                        # join's ports to their DC (template firewall_rules). A warning, not an
+                        # error: the template decides, and a join could only time out.
+                        domain_join.record_blocked(vm_defs, usable, warnings)
                         with timed.phase("software_and_products"):
                             await asyncio.gather(
                                 self._install_software(si, vm_defs,

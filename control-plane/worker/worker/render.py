@@ -147,6 +147,51 @@ def noise_mgmt_plan(template: dict, addresses: dict[str, str] | None = None) -> 
     return network, nics
 
 
+# What a domain join needs from the member's zone to the DC's (TCP, the pfSense rule's
+# tcp/udp covers UDP 53/88 too): DNS, Kerberos, the RPC endpoint mapper, LDAP, SMB (SAMR,
+# LSA), and the dynamic RPC range Netlogon's secure channel uses (one port stands for it).
+AD_JOIN_PORTS = (53, 88, 135, 389, 445, 49152)
+
+
+def _port_listed(port: int, ports: list) -> bool:
+    for p in ports:
+        lo, _, hi = str(p).strip().partition("-")
+        with contextlib.suppress(ValueError):
+            if int(lo) <= port <= int(hi or lo):
+                return True
+    return False
+
+
+def zone_blocks(rules: list, src: str, dst: str, ports: tuple[int, ...] = AD_JOIN_PORTS) -> list[int]:
+    """The ``ports`` the range firewall does not pass from zone ``src`` to zone ``dst``, read
+    as pfsense_config / vyos_config build them: no filter rule in the template passes every
+    zone to every zone; otherwise each zone's rules in template order, first match wins
+    (``*``/``any`` match every zone; a rule without ``ports`` matches every port), and
+    anything unmatched is the default deny. One zone is one L2 network: nothing between."""
+    if src == dst:
+        return []
+    filters = [r for r in rules if isinstance(r, dict) and str(r.get("action") or "allow").lower() != "mirror"]
+    if not filters:
+        return []
+    blocked = []
+    for port in ports:
+        for r in filters:
+            if (str(r.get("src") or "*") in (src, "*", "any") and str(r.get("dst") or "*") in (dst, "*", "any")
+                    and (not r.get("ports") or _port_listed(port, r["ports"] if isinstance(r["ports"], list)
+                                                            else [r["ports"]]))):
+                if str(r.get("action") or "allow").lower() not in ("allow", "pass"):
+                    blocked.append(port)
+                break
+        else:
+            blocked.append(port)
+    return blocked
+
+
+def _join_blocked(domain: str, blocked: list[int], zone: str, dc_zone: str) -> str:
+    return (f"not joined to {domain}: the range firewall does not pass {', '.join(map(str, blocked))} "
+            f"from zone {zone} to the domain controller's zone {dc_zone} (template firewall_rules)")
+
+
 _ROUTER_ROLES = frozenset({"firewall", "router", "gateway"})
 _ROUTER_OS_PREFIXES = ("pfsense", "opnsense", "vyos")
 
@@ -233,7 +278,9 @@ def render_topology(
     first forest a DC names). Every other Windows node (server or client, not a DC) gets
     ``ad_join`` when a DC of the template creates that domain: its ``ad_domain``, else the
     domain of a DC on its own zone, else as above; unless the node says ``ad_join: false``,
-    or sits on an ``isolated`` zone with no DC of that domain on it (nothing routes there).
+    or sits on an ``isolated`` zone with no DC of that domain on it (nothing routes there), or
+    the template's ``firewall_rules`` do not pass AD_JOIN_PORTS from its zone to the zone of
+    the domain's forest-root DC (``zone_blocks``): then ``ad_join_blocked`` says why instead.
     ``role_errors`` lists placements that cannot be built (two product images on one VM).
     """
     range_name = template.get("name") or template.get("id") or range_id
@@ -288,6 +335,13 @@ def render_topology(
         dc_zones.add((dom, str(n.get("vlan", "default"))))
     # Zones nothing routes to (``isolated: true``): a member there reaches only a DC beside it.
     isolated = {str(seg.get("name")) for seg in vlans if isinstance(seg, dict) and seg.get("isolated")}
+    # The zone of each domain's forest-root DC (its first DC): the one a member joins through
+    # (vsphere_products.find_dc), so the range firewall must pass the join's ports to it.
+    root_zone: dict[str, str] = {}
+    for n in dc_nodes:
+        root_zone.setdefault(str(n.get("ad_domain") or n.get("ad_forest") or default_domain), str(n.get("vlan", "default")))
+    tpl_net = template.get("network") if isinstance(template.get("network"), dict) else {}
+    fw_rules = [r for r in (tpl_net.get("firewall_rules") or []) if isinstance(r, dict)]
     for node in nodes:
         if (not node.get("os") and not node.get("os_template")
                 and str(node.get("type", "")) in _DESIGNER_NON_VM_TYPES):
@@ -341,7 +395,7 @@ def render_topology(
                     # (provisioners/vsphere_products.py; Exchange 2019 / SharePoint (SE, 2019) / MECM).
                     role_plan["ad_join"] = str(node.get("ad_domain") or join_domain)
             if ("ad-ds" not in roles and "ad_join" not in role_plan and node.get("ad_join") is not False
-                    and "win" in str(os_alias or template_name).lower()):
+                    and str(os_alias or template_name).lower().startswith("win")):
                 # A plain domain member (file server, workstation): joins the forest its DC
                 # creates after the DC is up (provisioners/vsphere_domain_join.py).
                 # ``ad_join: false`` on the node keeps it in the workgroup; ``ad_join: <domain>``
@@ -349,8 +403,22 @@ def render_topology(
                 named = node.get("ad_join") if isinstance(node.get("ad_join"), str) else ""
                 domain = str(named or node.get("ad_domain") or zone_domain.get(str(vlan_name)) or join_domain)
                 unreachable = str(vlan_name) in isolated and (domain, str(vlan_name)) not in dc_zones
-                if domain in dc_domains and not unreachable:
+                blocked = (zone_blocks(fw_rules, str(vlan_name), root_zone[domain])
+                           if domain in root_zone and not unreachable else [])
+                if domain in dc_domains and not unreachable and not blocked:
                     role_plan["ad_join"] = domain
+                elif domain in dc_domains and blocked:
+                    # Not joined (a join could only time out): the template's firewall_rules do
+                    # not pass the join's ports to the DC's zone. Recorded on the VM's outcome.
+                    role_plan["ad_join_blocked"] = _join_blocked(domain, blocked, vlan_name, root_zone[domain])
+            elif role_plan.get("ad_join") in root_zone:
+                # A member whose role needs the domain (ADCS, AAD Connect, a product image) keeps
+                # ``ad_join`` (its role or product setup needs it), but the plain join below does
+                # not run where the firewall keeps it from the DC; the range is told why.
+                domain = str(role_plan["ad_join"])
+                blocked = zone_blocks(fw_rules, str(vlan_name), root_zone[domain])
+                if blocked:
+                    role_plan["ad_join_blocked"] = _join_blocked(domain, blocked, vlan_name, root_zone[domain])
             gateway = netinfo["gateway"] if netinfo else ""
             netmask = str(netinfo["net"].netmask) if netinfo else "255.255.255.0"
             prefix = netinfo["net"].prefixlen if netinfo else 24
