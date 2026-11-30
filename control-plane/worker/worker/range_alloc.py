@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import re
 import zlib
 from datetime import UTC, datetime, timedelta
 
@@ -313,29 +314,56 @@ def unbuilt_vm_errors(result) -> list[str]:
             if e.startswith("VM ") and e[3:].split(":", 1)[0] not in built]
 
 
+# The ``VM <name>: role <id> failed (...)`` errors of provisioners/vsphere_roles.errors. Only
+# ``failed``: a role ``skipped`` by design (an extra DC of a domain, a role image not built)
+# leaves a usable range, and product setups (Exchange, SharePoint, MECM) report warnings.
+_FAILED_ROLE = re.compile(r"^VM [^:]+: role \S+ failed \(")
+
+
+def blocking_failures(result) -> list[str]:
+    """What fails a build whose VMs were all built and are up (issue #610, owner decision
+    2026-11-30): a Windows role that ``failed`` (``ad-ds``: the range has no domain), and a
+    domain join that did not end ``ok`` (``vms[].ad_join``, PR #609's shape). Each is
+    already redacted where it was made (the provisioner's ``_redact``)."""
+    out = [e for e in (getattr(result, "errors", None) or []) if _FAILED_ROLE.match(e)]
+    for vm in result.vms or []:
+        join = vm.get("ad_join") if isinstance(vm, dict) else None
+        if isinstance(join, dict) and join.get("status") != "ok":
+            out.append(f"VM {vm.get('name')}: domain join of {join.get('domain') or 'the range domain'} "
+                       f"{join.get('status') or 'failed'}: {join.get('detail') or ''}".rstrip(": "))
+    return out
+
+
 def build_outcome(result) -> tuple[str, str | None]:
     """The state a finished (not ``failed``) build records, and its error: ``ready``, or
     ``failed`` when a VM was built but is not ready (``result.not_ready``; vSphere: its
-    planned guest address never showed in VMware Tools, vsphere_readiness.py).
+    planned guest address never showed in VMware Tools, vsphere_readiness.py, or its golden
+    template's password still logs in, vsphere_credcheck.py), when a VM failed to clone, or
+    when a role failed or a domain join did not end ok (``blocking_failures``, #610).
 
     Not ``ready`` with the plan's addresses on show (2026-10-20). Recorded as ``failed``
     with the built output, not raised: a retry would clone the same VMs again, and the
-    recorded VMs are what destroy, and the API's "destroy it first" check, work from.
+    recorded VMs are what destroy, and the API's "destroy it first" check, work from. The
+    VMs are kept (no rollback) so the helpdesk can investigate or repair them; the API
+    opens a ticket for the failed deployment (app/range_build_tickets.py).
 
     Range certification S4: with RANGE_ISOLATION_CHECK=enforce, a ready build whose
     isolation verdict is not ``isolated`` (``result.isolation``, range_isolation.py) is
     ``failed`` the same way. In ``warn`` (the default) the verdict is only recorded."""
     names = list(getattr(result, "not_ready", None) or [])
     unbuilt = unbuilt_vm_errors(result)
+    failures = blocking_failures(result)
     if unbuilt and not names:
         # A VM that failed to clone is in ``errors`` but in neither ``vms`` nor ``not_ready``;
         # recorded ``ready`` it left a part-built range that Students could be given
         # (audit #443). Recorded failed with what was built, like the not-ready case.
-        return "failed", f"Build incomplete ({len(result.vms)} VM(s) built): " + "; ".join(unbuilt)
+        return "failed", f"Build incomplete ({len(result.vms)} VM(s) built): " + "; ".join([*unbuilt, *failures])
+    if not names and failures:
+        return "failed", f"{len(failures)} role or domain-join failure(s): " + "; ".join(failures)
     if not names:
         from .range_isolation import blocking
 
         error = blocking(getattr(result, "isolation", None))
         return ("failed", error) if error else ("ready", None)
     reasons = [e for e in result.errors if any(e.startswith(f"VM {n}:") for n in names)] or names
-    return "failed", f"{len(names)} VM(s) built but not ready: " + "; ".join([*reasons, *unbuilt])
+    return "failed", f"{len(names)} VM(s) built but not ready: " + "; ".join([*reasons, *unbuilt, *failures])

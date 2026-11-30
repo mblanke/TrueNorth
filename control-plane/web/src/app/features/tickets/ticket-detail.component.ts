@@ -22,6 +22,9 @@ import {
 const FIELD_LABELS: Record<string, string> = {
   status: 'status', priority: 'priority', type: 'type', assignee_id: 'assignee', queue_id: 'queue', subject: 'subject',
   range_id: 'range', exercise_id: 'exercise', category: 'category', labels: 'labels',
+  // A ticket TrueNorth opened for a failed range build (#610).
+  range_build_failed: 'failed deployment', range_build_seen: 'failure record',
+  range_build_succeeded: 'later successful deployment',
 };
 
 @Component({

@@ -516,6 +516,10 @@ def reconcile(db: Session, rng: Range) -> None:
             from ..range_credentials import service as range_credentials
 
             range_credentials.on_build_succeeded(db, rng)  # its wiki page, with the built addresses
+        if op.action == "provision":
+            from .. import range_build_tickets
+
+            range_build_tickets.on_provision_settled(db, rng, op, outcome)  # #610: a failure opens a ticket
     # Sessions here do not autoflush: write the outcomes now, so the in-flight check that
     # follows (accept) sees them, not the stale 'dispatched' rows.
     db.flush()
@@ -655,6 +659,9 @@ def _redispatch_once(session_factory) -> None:
         min_age = timedelta(seconds=float(os.getenv("RANGE_OP_REDISPATCH_MIN_AGE_SECONDS", "15") or 0))
         if sent := redispatch_pending(db, min_age=min_age):
             logger.info("re-sent %d pending range operation(s)", sent)
+        from .. import range_build_tickets
+
+        range_build_tickets.sweep(db)  # #610: failed builds nobody looked at get their ticket
     finally:
         db.close()
 
