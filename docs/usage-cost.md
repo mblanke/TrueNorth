@@ -89,6 +89,7 @@ Split RAM and disk out the same way if you want them priced separately.
   - Lists the platform default and each organisation's cards, newest first, marked "in force" or "scheduled".
   - "New rate card" needs `usage:admin`. Only the platform administrator can choose the platform default, another organisation, or a start in the past.
   - "Return to the platform default" shows on an organisation that has its own card in force, or only a scheduled one, to its own admin and to the platform administrator. For a scheduled card the form opens on that card's start; the card then shows as "cancelled" (or "replaced", when another price took its place at the same instant).
+  - Each scheduled card with a price of its own has a "Cancel" link on its row, which opens the same form at that card's start. A return dated before a scheduled card does not stop it, and the form says so: with a card in force, "Return to the platform default" starts tomorrow, so a card scheduled after that is cancelled from its own row.
   - The list shows the disk rate per GB-month as the form does, to six places.
   - The form starts from the rates of the card in force for whoever the new card is for; changing "Applies to" starts it again from that scope's rates.
   - The disk rate is entered per GB-month and stored per GB-hour (÷ 730, 10 decimal places).

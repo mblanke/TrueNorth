@@ -9,7 +9,7 @@ import { RateCard, UsageApiService } from '@core/services/usage-api.service';
 import type { Tenant } from '@core/models';
 import { apiError } from '../ranges/range-capabilities';
 import {
-  HOURS_PER_MONTH, Helper, RateForm, diskPerMonth, inForce, isoToLocal, money, nextScheduled, prefill, rate,
+  HOURS_PER_MONTH, Helper, RateForm, byInstant, diskPerMonth, inForce, isoToLocal, money, nextScheduled, prefill, rate,
   rateCardBody, suggestRates,
 } from './usage-cost.util';
 
@@ -47,7 +47,8 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
                 <div>
                   <strong>From {{ c.effective_from | date:'d MMM y, HH:mm' }}</strong>
                   @if (c.id === s.current?.id) { <span class="chip ok">in force</span> }
-                  @else if (isFuture(c)) { <span class="chip neutral">{{ scheduledAs(c) }}</span> }
+                  @else if (isFuture(c)) { <span class="chip neutral">{{ scheduledAs(c) }}</span>
+                    @if (canCancel(s, c)) { <button type="button" class="link" (click)="cancel(s, c)" [disabled]="!!form()">Cancel</button> } }
                   @if (c.notes) { <p class="small muted">{{ c.notes }}</p> }
                 </div>
                 @if (c.use_default) {
@@ -72,7 +73,8 @@ interface Scope { id: string | null; name: string; cards: RateCard[]; current: R
           @if (f.useDefault) {
             <p class="small muted">From this date {{ nameOf(f.tenantId ?? null) }} pays the platform default again.
               Its earlier cards stay as they are, and so does the cost already reported.
-              @if (f.exactFrom) { This is the start of its scheduled card: keep the date and that card never takes effect. }</p>
+              @if (f.exactFrom) { This is the start of its scheduled card: keep the date and that card never takes effect. }
+              @if (stillScheduled(f); as later) { Its card scheduled for {{ later.effective_from | date:'d MMM y, HH:mm' }} still takes effect then: cancel it from its row. }</p>
           } @else if (platform()) {
             <label class="field"><span>Applies to</span>
               <select class="input" [ngModel]="f.platformWide ? '' : f.tenantId ?? ''" (ngModelChange)="setScope($event)">
@@ -222,7 +224,32 @@ export class RateCardsComponent implements OnInit {
    *  its own admin or the platform's. */
   canRetire(s: Scope): boolean {
     const own = !!s.current && !s.current.use_default;
-    return !!s.id && (own || !!nextScheduled(s.cards, s.id)) && this.canAdd() && (this.platform() || s.id === this.ownTenant());
+    return this.mayEnd(s) && (own || !!nextScheduled(s.cards, s.id!));
+  }
+
+  /** An organisation's price can be ended by its own admin or the platform's; the platform
+   *  default cannot (there is no default behind it). */
+  private mayEnd(s: Scope): boolean {
+    return !!s.id && this.canAdd() && (this.platform() || s.id === this.ownTenant());
+  }
+
+  /** A scheduled card that would still take effect, with a price of its own: it can be
+   *  cancelled by a return to the default at its own instant. */
+  canCancel(s: Scope, c: RateCard): boolean {
+    return this.mayEnd(s) && !c.use_default && this.isFuture(c) && this.scheduledAs(c) === 'scheduled';
+  }
+
+  /** The organisation's first card with a price of its own that still takes effect after the
+   *  instant the return form would send: a return dated before it does not stop it. */
+  stillScheduled(f: RateForm): RateCard | null {
+    if (!f.useDefault || !f.tenantId) return null;
+    const exact = f.exactFrom && isoToLocal(f.exactFrom) === f.effectiveFrom ? f.exactFrom : null;
+    const from = exact ?? new Date(f.effectiveFrom).toISOString();
+    if (!exact && Number.isNaN(Date.parse(from))) return null;
+    return this.cards()
+      .filter(c => c.tenant_id === f.tenantId && !c.use_default && this.isFuture(c) && this.scheduledAs(c) === 'scheduled'
+        && byInstant(c.effective_from, from) > 0)
+      .sort((a, b) => byInstant(a.effective_from, b.effective_from))[0] ?? null;
   }
 
   /** A card that starts later: scheduled if it is the one in force at its own start;
@@ -293,6 +320,17 @@ export class RateCardsComponent implements OnInit {
       effectiveFrom: isoToLocal(from), ...(scheduled ? { exactFrom: from } : {}),
       notes: '', platformWide: false, tenantId: s.id, useDefault: true,
       currency: s.current?.currency ?? 'CAD', vcpu: '0', ram: '0', diskMonth: '0', vm: '0',
+    });
+  }
+
+  /** Cancel one scheduled card: a return to the default at its own instant, which wins over
+   *  it because it is added later. */
+  cancel(s: Scope, c: RateCard): void {
+    this.formError.set(null);
+    this.form.set({
+      effectiveFrom: isoToLocal(c.effective_from), exactFrom: c.effective_from,
+      notes: '', platformWide: false, tenantId: s.id, useDefault: true,
+      currency: c.currency, vcpu: '0', ram: '0', diskMonth: '0', vm: '0',
     });
   }
 
