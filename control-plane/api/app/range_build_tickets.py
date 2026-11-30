@@ -43,8 +43,11 @@ are masked again here (range_credentials.accounts._mask) before anything is writ
 **Failure.** A ticket that cannot be written never fails the pass: a savepoint, a log line
 with the error's type, and the next pass tries again.
 
-Not covered: Student lab builds (lab_sessions) run without a range operation, so they have
-no deployment and get no ticket; a lab tears its failed range down itself.
+**Student labs** (owner decision 2026-11-30): a lab session's failed build is still torn down
+by lab_sessions (capacity is freed, the Student can retry), and it also gets a ticket. A lab
+build runs without a range operation, so its failure is found in the range state-event ledger
+(``provisioning -> failed``) and keyed on the lab's range (``lab:<range id>``; a rebuild is a
+new range). No "later build" comment: the Student's next lab is a new session.
 """
 
 from __future__ import annotations
@@ -102,7 +105,7 @@ def sweep(db: Session, *, now: datetime | None = None, limit: int = SWEEP_LIMIT)
         # tenant-safe: a system pass over every tenant; each range's own tenant_id scopes all that follows.
         page = db.query(Range).filter(Range.id.in_(failed_ids[start : start + limit])).all()
         newest = _newest_ops(db, page)
-        seen = _last_seen(db, [op.id for op in newest.values()])
+        seen = _last_seen(db, [op.id for op in newest.values()], {r.tenant_id for r in page})
         for rng in page:
             op = newest.get(rng.id)
             if op is None or op.action != "provision" or _abandoned(op):
@@ -112,23 +115,84 @@ def sweep(db: Session, *, now: datetime | None = None, limit: int = SWEEP_LIMIT)
                 continue  # nothing recorded on the range since its ticket was last written
             acted += _guarded(db, rng, op, failed)
             db.commit()
-    for rng in _rebuilt(db, since, limit):
-        op = _newest_ops(db, [rng]).get(rng.id)
+    acted += _sweep_labs(db, since)
+    rebuilt = _rebuilt(db, since, limit)
+    newest = _newest_ops(db, rebuilt)
+    for rng in rebuilt:
+        op = newest.get(rng.id)
         if op is not None and op.action == "provision" and op.status != "failed":
             acted += _guarded(db, rng, op, succeeded)
             db.commit()
     return acted
 
 
-def _later(op, failed_op) -> bool:
-    """``op`` is a build accepted after ``failed_op``: on the same range, a higher generation; on
-    a rebuilt range, accepted no earlier (whole seconds on SQLite). Not a sibling range of the
-    same name built before the failure and still ready."""
+def _sweep_labs(db: Session, since: datetime) -> int:
+    """Student lab builds (lab_sessions): they run without a range operation, and a lab tears
+    its failed range down at once (owner decision 2026-11-30: capacity is freed and the Student
+    can retry). The failure is found in the range state-event ledger (provisioning -> failed),
+    whatever the range's state now, and gets a ticket keyed on the lab's range: one per build."""
+    from .lab_sessions.models import LabSession
+    from .usage.models import RangeStateEvent
+
+    rows = (
+        db.query(Range, RangeStateEvent.at)
+        .join(RangeStateEvent, RangeStateEvent.range_id == Range.id)
+        .filter(
+            RangeStateEvent.tenant_id == Range.tenant_id,
+            RangeStateEvent.from_state == RangeState.provisioning.value,
+            RangeStateEvent.to_state == RangeState.failed.value,
+            RangeStateEvent.at >= since,
+            Range.tenant_id.isnot(None),
+        )
+        .order_by(RangeStateEvent.at.desc(), Range.id)
+        .all()
+    )
+    if not rows:
+        return 0
+    ids = list({r.id for r, _ in rows})
+    sessions = {
+        s.range_id: s for s in db.query(LabSession).filter(LabSession.range_id.in_(ids)).order_by(LabSession.created_at)
+    }
+    seen = _last_seen(db, [_lab_key(i) for i in ids], {r.tenant_id for r, _ in rows})
+    acted, done = 0, set()
+    for rng, failed_at in rows:
+        session = sessions.get(rng.id)
+        if rng.id in done or session is None or session.tenant_id != rng.tenant_id:
+            continue  # not a lab range (another build's failure is the operation path's)
+        done.add(rng.id)
+        last = seen.get(_lab_key(rng.id))
+        changed = max(x for x in (_aware(rng.updated_at), _aware(failed_at)) if x is not None)
+        if last is not None and _aware(last) >= changed + SEEN_MARGIN:
+            continue
+        acted += _guarded(db, rng, session, lab_failed)
+        db.commit()
+    return acted
+
+
+def _lab_key(range_id) -> str:
+    return f"lab:{range_id}"
+
+
+def _later(db: Session, rng: Range, op, failed_op, ticket: Ticket) -> bool:
+    """``op`` (on ``rng``) is a build after ``failed_op``: on the same range, a higher
+    generation; on another row, a range created no earlier than the failed build finished
+    (its range entered ``failed`` for that deployment; else the ticket's opening). Not a
+    sibling range of the same name created before the failure and still ready."""
+    from .usage.models import RangeStateEvent
+
     if op.range_id == failed_op.range_id:
         return op.generation > failed_op.generation
-    if op.created_at is None or failed_op.created_at is None:
+    q = db.query(func.min(RangeStateEvent.at)).filter(
+        RangeStateEvent.range_id == failed_op.range_id,
+        RangeStateEvent.tenant_id == failed_op.tenant_id,
+        RangeStateEvent.to_state == RangeState.failed.value,
+    )
+    if failed_op.created_at is not None:
+        q = q.filter(RangeStateEvent.at >= failed_op.created_at)
+    finished = q.scalar() or failed_op.finished_at or ticket.created_at
+    if rng.created_at is None or finished is None:
         return False
-    return _aware(op.created_at) >= _aware(failed_op.created_at)
+    return _aware(rng.created_at) >= _aware(finished).replace(microsecond=0)  # whole seconds on SQLite
 
 
 def _aware(at: datetime | None) -> datetime | None:
@@ -143,7 +207,10 @@ def _newest_ops(db: Session, rows: list[Range]) -> dict:
         return {}
     ops = (
         db.query(RangeOperation)
-        .filter(RangeOperation.range_id.in_([r.id for r in rows]))
+        .filter(
+            RangeOperation.range_id.in_([r.id for r in rows]),
+            RangeOperation.tenant_id.in_({r.tenant_id for r in rows}),
+        )
         .order_by(RangeOperation.range_id, RangeOperation.generation)
         .all()
     )
@@ -151,20 +218,28 @@ def _newest_ops(db: Session, rows: list[Range]) -> dict:
     return {op.range_id: op for op in ops if op.tenant_id == tenants.get(op.range_id)}  # last wins: the newest
 
 
-def _last_seen(db: Session, op_ids: list) -> dict[str, datetime]:
-    """When the ticket of each failed deployment was last written (its newest seen row)."""
-    if not op_ids:
+def _last_seen(db: Session, keys: list, tenants: set) -> dict[str, datetime]:
+    """When the ticket of each failed deployment (by key) was last written (its newest seen row)."""
+    if not keys or not tenants:
         return {}
     tickets = dict(
         db.query(TicketActivity.ticket_id, TicketActivity.new_value)
-        .filter(TicketActivity.field == FAILED_FIELD, TicketActivity.new_value.in_([str(i) for i in op_ids]))
+        .filter(
+            TicketActivity.tenant_id.in_(tenants),
+            TicketActivity.field == FAILED_FIELD,
+            TicketActivity.new_value.in_([str(k) for k in keys]),
+        )
         .all()
     )
     if not tickets:
         return {}
     rows = (
         db.query(TicketActivity.ticket_id, func.max(TicketActivity.created_at))
-        .filter(TicketActivity.ticket_id.in_(list(tickets)), TicketActivity.field == SEEN_FIELD)
+        .filter(
+            TicketActivity.tenant_id.in_(tenants),
+            TicketActivity.ticket_id.in_(list(tickets)),
+            TicketActivity.field == SEEN_FIELD,
+        )
         .group_by(TicketActivity.ticket_id)
         .all()
     )
@@ -186,6 +261,7 @@ def _rebuilt(db: Session, since: datetime, limit: int) -> list[Range]:
             TicketActivity.field == FAILED_FIELD,
         )
         .distinct()
+        .order_by(Range.tenant_id, Range.name, Range.template_id)
         .limit(limit)
         .all()
     )
@@ -201,6 +277,7 @@ def _rebuilt(db: Session, since: datetime, limit: int) -> list[Range]:
                 Range.updated_at >= since,
                 Range.deleted_at.is_(None),
             )
+            .order_by(Range.created_at, Range.id)
             .all()
         )
     return out
@@ -210,21 +287,30 @@ def _abandoned(op) -> bool:
     return isinstance(op.error, dict) and op.error.get("code") == "abandoned"
 
 
-def _guarded(db: Session, rng: Range, op, fn) -> int:
+def _guarded(db: Session, rng: Range, what, fn) -> int:
     if rng.tenant_id is None:
         return 0
     try:
         with db.begin_nested():
-            fn(db, rng, op)
+            fn(db, rng, what)
         return 1
     except Exception as exc:  # noqa: BLE001 — never fail the pass; the next pass retries
-        logger.warning("range %s: build ticket for deployment %s not written (%s)", rng.id, op.id, type(exc).__name__)
+        logger.warning("range %s: build ticket for %s not written (%s)", rng.id, what.id, type(exc).__name__)
         return 0
 
 
 # ── Failure ──────────────────────────────────────────────────────────────────
 def failed(db: Session, rng: Range, op) -> Ticket | None:
     """Open the deployment's ticket, or comment on it when the failure changed. Does not commit."""
+    return _failed(db, rng, str(op.id), None)
+
+
+def lab_failed(db: Session, rng: Range, session) -> Ticket | None:
+    """The same for a Student's lab build (``session``: its LabSession). Does not commit."""
+    return _failed(db, rng, _lab_key(rng.id), session)
+
+
+def _failed(db: Session, rng: Range, key: str, lab) -> Ticket | None:
     from .routers import tickets as tk
 
     tid = rng.tenant_id
@@ -234,7 +320,7 @@ def failed(db: Session, rng: Range, op) -> Ticket | None:
     tk._tenant_lock(db, f"tickets:{tid}")
     details = _details(rng)
     digest = hashlib.sha256(json.dumps([rng.error_message or "", details["lines"]]).encode()).hexdigest()[:32]
-    t = _ticket_of(db, tid, rng.id, FAILED_FIELD, str(op.id))
+    t = _ticket_of(db, tid, rng.id, FAILED_FIELD, key)
     if t is not None:
         if t.deleted_at is not None:
             return t  # staff deleted it: not brought back
@@ -249,9 +335,9 @@ def failed(db: Session, rng: Range, op) -> Ticket | None:
         reporter_id=SYSTEM_ACTOR,
         type="incident",
         category="range",
-        priority="high" if _class_booked(db, rng) else "medium",
-        subject=_mask(db, rng, _subject(rng, details))[:500],
-        description=_mask(db, rng, _body(rng, op, details)),
+        priority="high" if _class_booked(db, rng) or _lab_booked(db, lab) else "medium",
+        subject=_mask(db, rng, _subject(rng, details, lab))[:500],
+        description=_mask(db, rng, _body(rng, key, details, lab)),
         range_id=rng.id,
         queue_id=queue.id,
         status="open",
@@ -268,10 +354,10 @@ def failed(db: Session, rng: Range, op) -> Ticket | None:
     else:
         raise RuntimeError("no ticket number")
     _log(db, t, "created", f"TN-{t.number}")
-    _log(db, t, FAILED_FIELD, str(op.id))
+    _log(db, t, FAILED_FIELD, key)
     _log(db, t, SEEN_FIELD, digest)
     _tell_staff(db, t, "new ticket", "ticket_new")
-    logger.info("range %s: deployment %s failed; opened TN-%s in tenant %s", rng.id, op.id, t.number, tid)
+    logger.info("range %s: deployment %s failed; opened TN-%s in tenant %s", rng.id, key, t.number, tid)
     return t
 
 
@@ -299,6 +385,7 @@ def succeeded(db: Session, rng: Range, op) -> Ticket | None:
             TicketActivity.tenant_id == tid,
             TicketActivity.field == FAILED_FIELD,
             TicketActivity.new_value != str(op.id),
+            TicketActivity.new_value.notlike("lab:%"),  # a lab's build is its own (labs are torn down)
         )
         .order_by(Ticket.created_at.desc(), Ticket.number.desc())
         .all()
@@ -313,14 +400,14 @@ def succeeded(db: Session, rng: Range, op) -> Ticket | None:
             )
         except ValueError:
             continue
-        if failed_op is not None and _later(op, failed_op):
+        if failed_op is not None and _later(db, rng, op, failed_op, ticket):
             t = ticket
             break
-    if t is None:
-        return None
+    if t is None or _has(db, t, SUCCEEDED_FIELD, str(op.id)):
+        return t  # nothing to say, or said already: no lock taken
     tk.default_queue_for(db, tid)  # the lock order of POST /tickets
     tk._tenant_lock(db, f"tickets:{tid}")
-    if _has(db, t, SUCCEEDED_FIELD, str(op.id)):
+    if _has(db, t, SUCCEEDED_FIELD, str(op.id)):  # another pass said it while this one waited
         return t
     _comment(
         db,
@@ -372,8 +459,9 @@ def _first_failure(rng: Range, details: dict) -> str:
     return f"{details['summary']}: {first}" if details["summary"] else first
 
 
-def _subject(rng: Range, details: dict) -> str:
-    return f"Range build failed: {rng.name or rng.id} ({_first_failure(rng, details)})"
+def _subject(rng: Range, details: dict, lab=None) -> str:
+    what = "Student lab build failed" if lab is not None else "Range build failed"
+    return f"{what}: {rng.name or rng.id} ({_first_failure(rng, details)})"
 
 
 def _errors_text(details: dict) -> str:
@@ -393,16 +481,29 @@ def _timings_text(timings: dict) -> str:
     return "\n".join(out)
 
 
-def _body(rng: Range, op, details: dict) -> str:
+def _body(rng: Range, key: str, details: dict, lab=None) -> str:
     template = _template_name(rng)
-    return "\n".join(
-        [
+    if lab is None:
+        intro = [
             f"The build of range **{rng.name or rng.id}** failed. Its VMs are kept (not rolled back) so they "
             "can be investigated or repaired; the range is not offered to Students while it is failed.",
             "",
             f"- Range: {rng.name or ''} (/ranges/{rng.id})",
+        ]
+    else:
+        intro = [
+            f"A Student's lab build (range **{rng.name or rng.id}**) failed. As for every lab, the failed "
+            "range is torn down to free its capacity and the Student can start the lab again; these "
+            "errors are what the build left.",
+            "",
+            f"- Range: {rng.name or ''} (/ranges/{rng.id})",
+            f"- Lab session: /labs/{lab.id}",
+        ]
+    return "\n".join(
+        [
+            *intro,
             f"- Template: {template}",
-            f"- Deployment: {op.id}",
+            f"- Deployment: {key}",
             f"- Outcome: {details['summary'] or 'failed'}",
             "",
             "Errors per VM:",
@@ -470,6 +571,25 @@ def _class_booked(db: Session, rng: Range) -> bool:
             ClassRange.torn_down_at.is_(None),
             ClassSession.tenant_id == rng.tenant_id,
             ScheduledEvent.tenant_id == rng.tenant_id,
+            ScheduledEvent.state.in_(HOLDING),
+            ScheduledEvent.end_time > func.now(),
+        )
+        .first()
+    ) is not None
+
+
+def _lab_booked(db: Session, lab) -> bool:
+    """A Student's lab taken inside a booked class session that has not ended."""
+    if lab is None or getattr(lab, "booking_id", None) is None:
+        return False
+    from .scheduler.lifecycle import HOLDING
+    from .scheduler.models import ScheduledEvent
+
+    return (
+        db.query(ScheduledEvent.id)
+        .filter(
+            ScheduledEvent.id == lab.booking_id,
+            ScheduledEvent.tenant_id == lab.tenant_id,
             ScheduledEvent.state.in_(HOLDING),
             ScheduledEvent.end_time > func.now(),
         )

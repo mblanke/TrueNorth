@@ -356,13 +356,11 @@ def test_more_failed_ranges_than_a_page_all_get_a_ticket(client, db_session, wor
 def test_an_older_ready_sibling_of_the_same_name_is_not_a_later_build(client, db_session, world):
     """Two ranges named alike from one template: the one built and ready before the other
     failed does not tell the failure ticket "a later build succeeded"."""
-    from app.range_ops import RangeOperation
-
     sibling = _range(client, db_session, world)
     tmpl = db_session.get(Range, sibling.id).template
-    sib_op = _provision(client, sibling)
+    _provision(client, sibling)
     _worker_reports(db_session, sibling, "ready", GOOD_OUTPUT)
-    db_session.get(RangeOperation, uuid.UUID(sib_op)).created_at = datetime.now(UTC) - timedelta(hours=1)
+    db_session.get(Range, sibling.id).created_at = datetime.now(UTC) - timedelta(hours=1)  # made before the failure
     db_session.commit()
     rng = _range(client, db_session, world, tmpl=tmpl)
     _provision(client, rng)

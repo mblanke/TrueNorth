@@ -18,10 +18,12 @@ import uuid
 
 import pytest
 from app import range_build_tickets as rbt
-from app.models import Range, RangeState, Template, Tenant
+from app.auth import CurrentUser
+from app.models import Range, RangeState, Template, Tenant, User, UserRole
 from app.models_tickets import Ticket
 from app.range_ops import RangeOperation
 from app.routers import tickets as tk
+from fastapi import BackgroundTasks
 from sqlalchemy.orm import Session
 
 pytestmark = pytest.mark.slow
@@ -61,8 +63,27 @@ def world(postgres_engine):
                 status="failed",
             )
         )
+        uid = uuid.uuid4()
+        db.add(
+            User(
+                id=uid,
+                email="ops@corp.test",
+                display_name="Ops",
+                role=UserRole.range_ops,
+                tenant_id=tenant,
+                keycloak_id=f"kc-{uid.hex[:8]}",
+            )
+        )
         db.commit()
-    return {"engine": eng, "tenant": tenant, "range": rng, "op": op}
+    user = CurrentUser(
+        id=str(uid),
+        email="ops@corp.test",
+        display_name="Ops",
+        role=UserRole.range_ops,
+        tenant_id=str(tenant),
+        keycloak_id=f"kc-{uid.hex[:8]}",
+    )
+    return {"engine": eng, "tenant": tenant, "range": rng, "op": op, "user": user}
 
 
 def test_two_passes_open_one_ticket_for_one_deployment(world, monkeypatch):
@@ -100,54 +121,59 @@ def test_two_passes_open_one_ticket_for_one_deployment(world, monkeypatch):
         assert db.query(Ticket).filter(Ticket.range_id == world["range"]).count() == 1
 
 
-def test_a_user_filing_a_ticket_meanwhile_does_not_deadlock(world, monkeypatch):
-    """The pass and ``POST /tickets`` take the queue lock, then the numbering lock."""
-    real_log = rbt._log
-    first_in = threading.Event()
+def _real_user_ticket(world) -> None:
+    """``POST /tickets`` as the router runs it (the real create_ticket), filed on the range."""
+    with Session(world["engine"]) as db:
+        tk.create_ticket(
+            body=tk.TicketIn(subject="My lab is slow", range_id=world["range"]),
+            background=BackgroundTasks(),
+            db=db,
+            user=world["user"],
+        )
 
-    def slow_log(db, t, field, new):
-        real_log(db, t, field, new)
-        if field == rbt.SEEN_FIELD and not first_in.is_set():
-            first_in.set()
+
+def _the_pass(world) -> None:
+    with Session(world["engine"]) as db:
+        rbt.failed(db, db.get(Range, world["range"]), db.get(RangeOperation, world["op"]))
+        db.commit()
+
+
+@pytest.mark.parametrize("first", ["pass", "user"])
+def test_a_user_filing_a_ticket_meanwhile_neither_deadlocks_nor_duplicates(world, monkeypatch, first):
+    """Both orders: the pass holds its locks while the real create_ticket arrives, and the other
+    way round. Both take the queue lock, then the numbering lock; the insert's foreign key on
+    the range needs no lock either one holds."""
+    real_lock = tk._tenant_lock
+    holding = threading.Event()
+
+    def slow_lock(db, key):
+        real_lock(db, key)
+        if key.startswith("queue:") and threading.current_thread().name == first and not holding.is_set():
+            holding.set()
+            # Between its two locks: the other side arrives now. Taken in another order, the
+            # two would each hold one lock and wait for the other's (checked: it deadlocks).
             time.sleep(HOLD)
 
-    monkeypatch.setattr(rbt, "_log", slow_log)
+    monkeypatch.setattr(tk, "_tenant_lock", slow_lock)
     errors: list[BaseException] = []
 
-    def the_pass() -> None:
+    def run(name, fn):
         try:
-            with Session(world["engine"]) as db:
-                rbt.failed(db, db.get(Range, world["range"]), db.get(RangeOperation, world["op"]))
-                db.commit()
-        except BaseException as exc:  # noqa: BLE001
+            if name != first:
+                holding.wait(10)
+            fn(world)
+        except BaseException as exc:  # noqa: BLE001 — surfaced below
             errors.append(exc)
 
-    def a_user() -> None:
-        try:
-            first_in.wait(10)
-            with Session(world["engine"]) as db:  # what create_ticket does before its insert
-                queue = tk.default_queue_for(db, world["tenant"])
-                tk._tenant_lock(db, f"tickets:{world['tenant']}")
-                db.add(
-                    Ticket(
-                        tenant_id=world["tenant"],
-                        number=tk._allocate_number(db, world["tenant"]),
-                        board_order=1.0,
-                        subject="My lab is slow",
-                        reporter_id=uuid.uuid4(),
-                        queue_id=queue.id,
-                        range_id=world["range"],
-                    )
-                )
-                db.commit()
-        except BaseException as exc:  # noqa: BLE001
-            errors.append(exc)
-
-    threads = [threading.Thread(target=the_pass), threading.Thread(target=a_user)]
+    threads = [
+        threading.Thread(target=run, args=("pass", _the_pass), name="pass"),
+        threading.Thread(target=run, args=("user", _real_user_ticket), name="user"),
+    ]
     for th in threads:
         th.start()
     for th in threads:
         th.join(30)
+    assert not any(th.is_alive() for th in threads), "deadlocked"
     assert not errors, errors
     with Session(world["engine"]) as db:
         numbers = sorted(n for (n,) in db.query(Ticket.number).filter(Ticket.tenant_id == world["tenant"]))
