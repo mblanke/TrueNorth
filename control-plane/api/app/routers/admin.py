@@ -53,13 +53,12 @@ from ..models import AuditLog, Team, TeamMembership, Tenant, User, UserRole
 from ..rbac import Permission, is_platform_admin, require_any_permission, require_permission, user_has_permission
 from ..schemas import (
     AuditLogOut,
-    TenantIn,
-    TenantOut,
     UserCreateIn,
     UserFullOut,
     UserUpdateIn,
 )
 from ..tenancy import get_owned
+from ..tenant_schemas import TenantIn, TenantOut
 
 logger = logging.getLogger("truenorth.api.admin")
 

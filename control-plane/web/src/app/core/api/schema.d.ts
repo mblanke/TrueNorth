@@ -21297,6 +21297,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active?: boolean;
             /** Name */
             name: string;
             /** Slug */

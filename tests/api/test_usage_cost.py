@@ -1253,6 +1253,21 @@ def test_an_inactive_tenant_only_gets_a_price_that_starts_in_the_past(client, pr
         assert resp.status_code == 403 and "another tenant" in resp.json()["detail"]
 
 
+def test_the_tenant_list_says_which_organisations_are_inactive(client, priced):
+    """#560 page half: the rate-card page leaves inactive organisations out of "Applies to"."""
+    w = priced
+    db = w["db"]
+    gone = real_tenant(db, "cost-gone-list")
+    gone.is_active = False
+    db.commit()
+    with acting(real_user(db, UserRole.admin, w["a"])):  # the platform tenant here
+        resp = client.get("/tenants")
+    assert resp.status_code == 200
+    active = {t["id"]: t["is_active"] for t in resp.json()}
+    assert active[str(gone.id)] is False
+    assert active[str(w["b"])] is True
+
+
 # ── #559: a scheduled card cancelled at its own instant, through the database ──
 @pytest.mark.parametrize("return_added_later", [True, False])
 def test_a_return_at_a_cards_own_instant_wins_only_if_added_later(client, priced, return_added_later):
