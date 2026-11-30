@@ -12,7 +12,8 @@ import {
 import type { Tenant } from '@core/models';
 import { apiError } from '../ranges/range-capabilities';
 import { RateCardsComponent } from './rate-cards.component';
-import { PERIOD_LABELS, PeriodKey, RangeGroup, hours, isBucket, money, period, rangeGroups } from './usage-cost.util';
+import { PERIOD_LABELS, PeriodKey, RangeGroup, cardLabel, hours, isBucket, money, period, rangeGroups } from './usage-cost.util';
+import { UsageMonthsComponent } from './usage-months.component';
 
 type SortCol = 'label' | 'vm' | 'compute' | 'disk' | 'total';
 
@@ -23,7 +24,7 @@ type SortCol = 'label' | 'vm' | 'compute' | 'disk' | 'total';
  */
 @Component({
   selector: 'tn-usage-cost',
-  imports: [DatePipe, FormsModule, RateCardsComponent],
+  imports: [DatePipe, FormsModule, RateCardsComponent, UsageMonthsComponent],
   template: `
     <div class="page">
       <span class="eyebrow">Administration</span>
@@ -49,6 +50,7 @@ type SortCol = 'label' | 'vm' | 'compute' | 'disk' | 'total';
               <div><span>Disk</span><strong>{{ money(r.totals.cost_disk, r.totals.currency) }}</strong></div>
               @if (unattributed(); as u) { <div><span>Unattributed</span><strong>{{ money(u.cost_total, u.currency) }}</strong></div> }
               @if (highest(); as h) { <div><span>Highest Student</span><strong>{{ h.label }} · {{ money(h.cost_total, h.currency) }}</strong></div> }
+              @if (busiest(); as b) { <div><span>Busiest month</span><strong>{{ b.period_from | date:'MMM' }} · {{ money(b.totals.cost_total, b.totals.currency) }}</strong></div> }
               @if (r.totals.unpriced_hours > 0) { <div><span>No rate card</span><strong>{{ hours(r.totals.unpriced_hours) }} unpriced</strong></div> }
             </div>
           </section>
@@ -75,6 +77,8 @@ type SortCol = 'label' | 'vm' | 'compute' | 'disk' | 'total';
             <button type="button" class="action" (click)="downloadCsv()" [disabled]="busy()">Download CSV</button>
           </div>
         </div>
+
+        @if (report()?.months?.length) { <tn-usage-months [report]="report()!" [tenants]="tenants()" /> }
 
         <div class="split" [class.solo]="!selected()">
           <section class="panel table-wrap">
@@ -153,6 +157,7 @@ type SortCol = 'label' | 'vm' | 'compute' | 'disk' | 'total';
                       {{ g.start | date:'d MMM' }} – {{ g.open ? 'now' : (g.end | date:'d MMM') }}</p>
                     @if (g.running.hours > 0) { <div class="line"><span>Running {{ hours(g.running.hours) }}</span><span>{{ money(g.running.cost, g.currency) }}</span></div> }
                     @if (g.stopped.hours > 0) { <div class="line"><span>Stopped, disk only {{ hours(g.stopped.hours) }}</span><span>{{ money(g.stopped.cost, g.currency) }}</span></div> }
+                    @if (g.pricedBy.length) { <p class="small muted">Priced at {{ priced(g) }}</p> }
                     @if (g.approx.hours > 0) { <div class="line"><span>Counted as running {{ hours(g.approx.hours) }} <span class="chip warm">≈</span></span><span>{{ money(g.approx.cost, g.currency) }}</span></div> }
                     <div class="line"><strong>Range total</strong><strong>{{ money(g.total, g.currency) }}</strong></div>
                     @if (stretches()) {
@@ -290,6 +295,11 @@ export class UsageCostComponent implements OnInit {
   });
   readonly highest = computed(() => this.byStudent()
     ? [...this.rows()].filter(r => !isBucket(r)).sort((a, b) => b.cost_total - a.cost_total)[0] ?? null : null);
+  /** With the period split by month: the month that cost the most. */
+  readonly busiest = computed(() => {
+    const months = this.report()?.months ?? [];
+    return months.length > 1 ? [...months].sort((a, b) => b.totals.cost_total - a.totals.cost_total)[0] : null;
+  });
   readonly groups = computed<RangeGroup[] | null>(() => {
     const s = this.student();
     return s ? rangeGroups(s.intervals) : null;
@@ -306,6 +316,11 @@ export class UsageCostComponent implements OnInit {
 
   private query(): CostQuery {
     return { ...this.span, groupBy: this.groupBy(), tenantId: this.tenantId() || null };
+  }
+
+  /** The cards that priced a range, in words; "then" when a price changed during it. */
+  priced(g: RangeGroup): string {
+    return g.pricedBy.map(c => cardLabel(c, 'its own rate card')).join(', then ');
   }
 
   load(): void {

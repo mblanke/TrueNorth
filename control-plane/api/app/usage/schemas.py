@@ -100,12 +100,39 @@ class CostRow(Figures):
     size_unknown: bool = Field(False, description="A range whose template declares no size: its cost is not known")
 
 
+class CardRef(BaseModel):
+    """A rate card named by whose it is and when it starts."""
+
+    effective_from: datetime
+    tenant_id: uuid.UUID | None = Field(None, description="None: the platform default")
+    use_default: bool = Field(False, description="A return to the platform default: prices nothing itself")
+
+
+class MonthTenant(Figures):
+    tenant_id: uuid.UUID | None = Field(..., description="None: ranges with no organisation")
+    label: str
+
+
+class MonthOut(BaseModel):
+    period_from: datetime
+    period_to: datetime
+    totals: Figures
+    tenants: list[MonthTenant] = Field(..., description="Each organisation's cost with a Student behind it")
+    unattributed: Figures = Field(..., description="Ranges with no Student; with tenants, adds up to totals")
+    students: int = Field(..., description="Students with any usage in the month")
+
+
 class CostReportOut(BaseModel):
     period_from: datetime
     period_to: datetime
     group_by: str
     rows: list[CostRow]
     totals: Figures
+    students: int | None = Field(None, description="Students with any usage in the period (with month_start)")
+    months: list[MonthOut] | None = Field(None, description="The period month by month (with month_start)")
+    card_changes: list[CardRef] = Field(
+        default_factory=list, description="Rate cards in the caller's scope that start inside the period"
+    )
 
 
 class UsageIntervalOut(Figures):
@@ -127,6 +154,9 @@ class UsageIntervalOut(Figures):
     range_name: str | None = Field(None, description="None once the range row is gone")
     course_name: str | None = None
     class_name: str | None = None
+    priced_by: list[CardRef] = Field(
+        default_factory=list, description="The rate cards that priced it: two or more when a card changed inside it"
+    )
 
 
 class StudentCostOut(BaseModel):

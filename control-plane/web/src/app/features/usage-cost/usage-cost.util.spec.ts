@@ -2,7 +2,7 @@
 // Created: 2026-11-28T07:00:00Z
 import type { RateCard, RateCardIn, UsageInterval } from '@core/services/usage-api.service';
 import {
-  RateForm, byInstant, diskPerMonth, inForce, isBucket, isoToLocal, nextScheduled, period, prefill, rangeGroups, rateCardBody, suggestRates,
+  RateForm, byInstant, cardLabel, diskPerMonth, inForce, isBucket, isoToLocal, nextScheduled, period, prefill, rangeGroups, rateCardBody, suggestRates,
   toHourly, toMonthly,
 } from './usage-cost.util';
 
@@ -24,6 +24,29 @@ describe('usage cost helpers', () => {
     expect(period('previous', now)).toEqual({ from: new Date(2026, 9, 1).toISOString(), to: new Date(2026, 10, 1).toISOString() });
     // January's previous month is last year's December.
     expect(period('previous', new Date(2027, 0, 5)).from).toBe(new Date(2026, 11, 1).toISOString());
+  });
+
+  it('runs the last 6 months from five months back, with each month start inside the period', () => {
+    const now = new Date(2026, 10, 28, 10, 0);
+    const six = period('six', now);
+    expect(six.from).toBe(new Date(2026, 5, 1).toISOString());
+    expect(six.to).toBe(now.toISOString());
+    expect(six.monthStarts).toEqual([6, 7, 8, 9, 10].map(m => new Date(2026, m, 1).toISOString()));
+    // Across a new year, and at the very start of a month (not inside the period: left out).
+    const jan = period('six', new Date(2027, 0, 1, 0, 0, 0, 0));
+    expect(jan.from).toBe(new Date(2026, 7, 1).toISOString());
+    expect(jan.monthStarts).toEqual([8, 9, 10, 11].map(m => new Date(2026, m, 1).toISOString()));
+    expect(period('month', now).monthStarts).toBeUndefined();
+  });
+
+  it('names the cards that priced a range, each once and oldest first', () => {
+    const def = { effective_from: '2026-06-01T04:00:00Z', tenant_id: null };
+    const own = { effective_from: '2026-09-01T04:00:00Z', tenant_id: 't1' };
+    const [g] = rangeGroups([iv({ priced_by: [own] }), iv({ start: '2026-08-30T09:00:00Z', priced_by: [def, own] })]);
+    expect(g.pricedBy).toEqual([def, own]);
+    expect(cardLabel(def)).toMatch(/^platform default from /);
+    expect(cardLabel(own, 'its own rate card')).toMatch(/^its own rate card from /);
+    expect(rangeGroups([iv({})])[0].pricedBy).toEqual([]); // an older API: no cards
   });
 
   it('knows a bucket row from a named one', () => {

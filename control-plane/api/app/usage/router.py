@@ -42,9 +42,20 @@ from ..rbac import Permission, is_platform_admin, require_permission
 from ..tenancy import tenant_uuid
 from . import report
 from .models import RateCard
-from .rates import Priced
+from .rates import Card, Priced
 from .report import GroupBy
-from .schemas import CostReportOut, CostRow, Figures, RateCardIn, RateCardOut, StudentCostOut, UsageIntervalOut
+from .schemas import (
+    CardRef,
+    CostReportOut,
+    CostRow,
+    Figures,
+    MonthOut,
+    MonthTenant,
+    RateCardIn,
+    RateCardOut,
+    StudentCostOut,
+    UsageIntervalOut,
+)
 
 router = APIRouter(prefix="/usage", tags=["usage"])
 
@@ -73,6 +84,27 @@ def _period(start: datetime | None, end: datetime | None) -> tuple[datetime, dat
     if start >= end:
         raise HTTPException(422, "'from' must be before 'to'")
     return start.astimezone(UTC), end.astimezone(UTC)
+
+
+_MONTH_START = Query(
+    None,
+    description="Split the period month by month at these instants: the start of each calendar month inside "
+    "it, in the caller's time zone. With a zone offset, in order, inside the period; at most "
+    f"{report.MAX_MONTHS}.",
+)
+
+
+def _month_starts(starts: list[datetime] | None, start: datetime, end: datetime) -> list[datetime] | None:
+    if starts is None:
+        return None
+    if len(starts) > report.MAX_MONTHS:
+        raise HTTPException(422, f"At most {report.MAX_MONTHS} month starts")
+    if any(s.tzinfo is None for s in starts):
+        raise HTTPException(422, "A month start needs a time zone offset")
+    out = [s.astimezone(UTC) for s in starts]
+    if any(not start < s < end for s in out) or any(a >= b for a, b in zip(out, out[1:], strict=False)):
+        raise HTTPException(422, "Month starts must be in order and inside the period")
+    return out
 
 
 def _scope(db: Session, user: CurrentUser, tenant_id: uuid.UUID | None) -> set[uuid.UUID] | None:
@@ -108,16 +140,22 @@ def cost_report(
     period_to: datetime | None = Query(None, alias="to", description="Default: now"),
     group_by: GroupBy = Query(GroupBy.student),
     tenant_id: uuid.UUID | None = Query(None, description="Platform administrator: one tenant (default: all)"),
+    month_start: list[datetime] | None = _MONTH_START,
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(_READ),
 ) -> CostReportOut:
     start, end = _period(period_from, period_to)
-    rows, total = report.build(db, _scope(db, user, tenant_id), start, end, group_by, _now())
+    months = _month_starts(month_start, start, end)
+    found = report.build_report(db, _scope(db, user, tenant_id), start, end, group_by, _now(), months)
+    rows, total = found.rows, found.total
     return CostReportOut(
         period_from=start,
         period_to=end,
         group_by=group_by.value,
         totals=Figures(**_figures(total)),
+        students=len(found.students) if found.months is not None else None,
+        months=None if found.months is None else [_month(m, found.tenant_names) for m in found.months],
+        card_changes=[_ref(c) for c in found.changes],
         rows=[
             CostRow(
                 key=r.key,
@@ -134,20 +172,45 @@ def cost_report(
     )
 
 
+def _ref(c: Card) -> CardRef:
+    return CardRef(effective_from=c.effective_from, tenant_id=c.tenant_id, use_default=c.use_default)
+
+
+def _month(m: report.Month, names: dict[str, str]) -> MonthOut:
+    tenants = [
+        MonthTenant(
+            tenant_id=t,
+            label=names.get(str(t), "(deleted)") if t is not None else "No organisation",
+            **_figures(p),
+        )
+        for t, p in m.tenants.items()
+    ]
+    return MonthOut(
+        period_from=m.start,
+        period_to=m.end,
+        totals=Figures(**_figures(m.total)),
+        tenants=sorted(tenants, key=lambda t: (-t.cost_total, t.label)),
+        unattributed=Figures(**_figures(m.unattributed)),
+        students=len(m.students),
+    )
+
+
 @router.get("/cost.csv", summary="The cost report as CSV", response_class=Response)
 def cost_report_csv(
     period_from: datetime | None = Query(None, alias="from"),
     period_to: datetime | None = Query(None, alias="to"),
     group_by: GroupBy = Query(GroupBy.student),
     tenant_id: uuid.UUID | None = Query(None),
+    month_start: list[datetime] | None = _MONTH_START,
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(_READ),
 ) -> Response:
     start, end = _period(period_from, period_to)
-    rows, _ = report.build(db, _scope(db, user, tenant_id), start, end, group_by, _now())
+    months = _month_starts(month_start, start, end)
+    found = report.build_report(db, _scope(db, user, tenant_id), start, end, group_by, _now(), months)
     name = f"usage-cost-{group_by.value}-{start:%Y%m%d}-{end:%Y%m%d}.csv"
     return Response(
-        report.to_csv(rows),
+        report.to_csv(found.rows, found.months),
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
@@ -176,8 +239,8 @@ def student_cost(
             raise HTTPException(404, "Student not found")
     total = Priced()
     items = []
-    names = _names(db, [iv for iv, _ in found], scope)
-    for iv, p in found:
+    names = _names(db, [iv for iv, _, _ in found], scope)
+    for iv, p, cards in found:
         total.add(p)
         items.append(
             UsageIntervalOut(
@@ -199,6 +262,7 @@ def student_cost(
                 range_name=names[0].get(iv.range_id),
                 course_name=names[1].get(iv.course_id),
                 class_name=names[2].get(iv.class_id),
+                priced_by=[_ref(c) for c in cards],
                 **_figures(p),
             )
         )

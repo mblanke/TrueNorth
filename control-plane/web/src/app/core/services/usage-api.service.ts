@@ -14,6 +14,8 @@ export type CostRow = S['CostRow'];
 export type Figures = S['Figures'];
 export type StudentCost = S['StudentCostOut'];
 export type UsageInterval = S['UsageIntervalOut'];
+export type CostMonth = S['MonthOut'];
+export type CardRef = S['CardRef'];
 export type RateCard = S['RateCardOut'];
 export type RateCardIn = S['RateCardIn'];
 export type GroupBy = 'student' | 'course' | 'class' | 'tenant';
@@ -23,6 +25,8 @@ export interface CostQuery {
   to: string;
   groupBy: GroupBy;
   tenantId?: string | null; // platform administrator only; none = every tenant
+  /** Split the period month by month at these instants (the browser's calendar months). */
+  monthStarts?: string[];
 }
 
 /**
@@ -39,6 +43,7 @@ export class UsageApiService {
     let p = new HttpParams().set('from', q.from).set('to', q.to);
     if (q.groupBy) p = p.set('group_by', q.groupBy);
     if (q.tenantId) p = p.set('tenant_id', q.tenantId);
+    for (const m of q.monthStarts ?? []) p = p.append('month_start', m);
     return p;
   }
 

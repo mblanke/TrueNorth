@@ -1019,7 +1019,7 @@ def test_a_student_with_no_row_but_with_history_is_still_readable(client, priced
     w = priced
     ghost = uuid.uuid4()
     (iv,) = [i for i in derive(w["db"], {w["a"]}, T0 - H, T0 + 24 * H, now=T0 + 24 * H) if i.user_id == w["ann"].id]
-    monkeypatch.setattr(report, "student_intervals", lambda *a, **k: [(iv, Priced())])
+    monkeypatch.setattr(report, "student_intervals", lambda *a, **k: [(iv, Priced(), [])])
     with acting(real_user(w["db"], UserRole.admin, w["b"])):
         resp = client.get(f"/usage/cost/students/{ghost}", params=_q())
     assert resp.status_code == 200 and len(resp.json()["intervals"]) == 1
@@ -1284,3 +1284,170 @@ def test_a_return_at_a_cards_own_instant_wins_only_if_added_later(client, priced
     else:
         assert totals["cost_vcpu"] > at_default + 1
     assert listed == [return_added_later, not return_added_later]  # newest first, as the page reads it
+
+
+# ── #566: the period month by month ──────────────────────────────────────────
+def _months(**extra):
+    """Three "months" cut at T0+4h and T0+12h: the API cuts wherever the page says."""
+    return _q(month_start=[(T0 + 4 * H).isoformat(), (T0 + 12 * H).isoformat()], **extra)
+
+
+def _card_at(db, at, tenant=None, vcpu="0.03"):
+    db.add(
+        RateCard(
+            id=uuid.uuid4(),
+            tenant_id=tenant,
+            effective_from=at,
+            currency="CAD",
+            per_vcpu_hour=Decimal(vcpu),
+            per_gb_ram_hour=Decimal("0.005"),
+            per_gb_disk_hour=Decimal("0.0001"),
+            per_vm_hour=Decimal("0"),
+        )
+    )
+
+
+@pytest.fixture
+def busy(priced, clock):
+    """Tenant A: Ann's lab T0..T0+10h, Bob's T0+2h..T0+20h and a range no Student owns.
+    Tenant B: Bea's lab, class seat and shared range, all over by T0+3h."""
+    w = priced
+    _lab(w, w["bob"], T0 + 2 * H, T0 + 20 * H)
+    _range(w["db"], w["a"], w["tpl"], RangeState.running, created=T0)
+    w["bea"] = _usage_in_b(w)
+    w["db"].commit()
+    return w
+
+
+def _starts(months):
+    return [m["period_from"][:19] for m in months]
+
+
+CUTS = [(T0 - H).isoformat()[:19], (T0 + 4 * H).isoformat()[:19], (T0 + 12 * H).isoformat()[:19]]
+
+
+def test_the_months_add_up_and_each_equals_its_own_report(client, busy):
+    w = busy
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):
+        body = client.get("/usage/cost", params=_months()).json()
+        alone = [
+            client.get("/usage/cost", params={"from": m["period_from"], "to": m["period_to"]}).json()["totals"]
+            for m in body["months"]
+        ]
+    months = body["months"]
+    assert _starts(months) == CUTS
+    for m, own in zip(months, alone, strict=True):
+        assert m["totals"]["cost_total"] == pytest.approx(own["cost_total"], abs=0.01)
+        assert m["totals"]["vcpu_hours"] == pytest.approx(own["vcpu_hours"])
+        # the organisations and the unattributed part are a partition of the month
+        parts = sum(t["cost_total"] for t in m["tenants"]) + m["unattributed"]["cost_total"]
+        assert parts == pytest.approx(m["totals"]["cost_total"], abs=0.02)
+    assert sum(m["totals"]["cost_total"] for m in months) == pytest.approx(body["totals"]["cost_total"], abs=0.03)
+    assert months[0]["unattributed"]["cost_total"] > 0  # the range no Student owns stays on its own
+    assert {t["label"] for t in months[0]["tenants"]} == {"cost-a", "cost-b"}
+    # Students: Ann, Bob and Bea; then Ann and Bob; then Bob. The period counts each once.
+    assert [m["students"] for m in months] == [3, 2, 1]
+    assert body["students"] == 3
+
+
+def test_a_month_split_by_a_card_change_prices_each_side_and_the_drill_down_names_both(client, busy):
+    w = busy
+    _card_at(w["db"], T0 + 6 * H)  # the platform default: a vCPU-hour from 0.01 to 0.03
+    w["db"].commit()
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):
+        body = client.get("/usage/cost", params=_months()).json()
+        mid = body["months"][1]
+        own = client.get("/usage/cost", params={"from": mid["period_from"], "to": mid["period_to"]}).json()
+        drill = client.get(f"/usage/cost/students/{w['ann'].id}", params=_q()).json()
+    assert [(c["effective_from"][:19], c["tenant_id"]) for c in body["card_changes"]] == [
+        ((T0 + 6 * H).isoformat()[:19], None)
+    ]
+    # T0+4h to T0+12h, 2 h at 0.01 then the rest at 0.03: Ann (4 vCPU, to T0+10h), Bob
+    # (4 vCPU) and the range no Student owns (6 vCPU)
+    before, after = (4 + 4 + 6) * 2 * 0.01, (4 * 4 + 4 * 6 + 6 * 6) * 0.03
+    assert mid["totals"]["cost_vcpu"] == pytest.approx(before + after, abs=0.01)
+    assert mid["totals"]["cost_vcpu"] == pytest.approx(own["totals"]["cost_vcpu"], abs=0.01)
+    (iv,) = drill["intervals"]
+    assert [c["effective_from"][:19] for c in iv["priced_by"]] == [
+        (T0 - 24 * H).isoformat()[:19],
+        (T0 + 6 * H).isoformat()[:19],
+    ]
+    assert all(c["tenant_id"] is None for c in iv["priced_by"])
+
+
+def test_a_tenant_admin_gets_only_their_own_organisation_and_cards(client, busy):
+    w = busy
+    _card_at(w["db"], T0 + 5 * H, tenant=w["a"])  # tenant A's own: never shown to B
+    _card_at(w["db"], T0 + 6 * H)  # the platform default: B pays it, so B sees it
+    _card_at(w["db"], T0 + 7 * H, tenant=w["b"])
+    w["db"].add(RateCard(id=uuid.uuid4(), tenant_id=w["b"], effective_from=T0 + 8 * H, use_default=True))
+    w["db"].commit()
+    with acting(real_user(w["db"], UserRole.admin, w["b"])):
+        body = client.get("/usage/cost", params=_months()).json()
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):
+        only_b = client.get("/usage/cost", params=_months(tenant_id=str(w["b"]))).json()
+        every = client.get("/usage/cost", params=_months()).json()
+    for seen in (body, only_b):
+        assert {t["tenant_id"] for m in seen["months"] for t in m["tenants"]} == {str(w["b"])}
+        assert [(c["tenant_id"], c["use_default"]) for c in seen["card_changes"]] == [
+            (None, False),
+            (str(w["b"]), False),
+            (str(w["b"]), True),  # B's return to the default
+        ]
+        assert seen["students"] == 1  # Bea
+    assert [c["tenant_id"] for c in every["card_changes"]] == [str(w["a"]), None, str(w["b"]), str(w["b"])]
+
+
+@pytest.mark.parametrize(
+    "starts",
+    [
+        [(T0 + 12 * H).isoformat(), (T0 + 4 * H).isoformat()],  # out of order
+        [(T0 + 4 * H).isoformat(), (T0 + 4 * H).isoformat()],  # twice
+        [(T0 - 2 * H).isoformat()],  # before the period
+        [(T0 + 24 * H).isoformat()],  # at its end
+        [(T0 + 4 * H).replace(tzinfo=None).isoformat()],  # no zone
+        [(T0 + i * H / 4).isoformat() for i in range(1, 26)],  # too many (each one valid)
+    ],
+)
+def test_month_starts_must_be_zoned_in_order_and_inside_the_period(client, priced, starts):
+    w = priced
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):
+        assert client.get("/usage/cost", params=_q(month_start=starts)).status_code == 422
+        assert client.get("/usage/cost.csv", params=_q(month_start=starts)).status_code == 422
+
+
+def test_without_month_starts_the_report_is_as_before(client, busy):
+    w = busy
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):
+        body = client.get("/usage/cost", params=_q()).json()
+    assert body["months"] is None and body["students"] is None and body["card_changes"] == []
+
+
+def test_the_csv_has_a_month_column_only_when_the_period_spans_months(client, busy):
+    w = busy
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):
+        split = client.get("/usage/cost.csv", params=_months()).text.splitlines()
+        plain = client.get("/usage/cost.csv", params=_q()).text.splitlines()
+    assert split[0].startswith("month,key,label,tenant_id")
+    assert plain[0].startswith("key,label")
+    bob = [line for line in split if ",Bob," in line]
+    assert [line.split(",")[0][:19] for line in bob] == CUTS
+
+
+def test_segments_cut_only_at_month_starts_inside_the_period():
+    from app.usage.report import segments
+
+    cuts = segments(T0, T0 + 10 * H, [T0 - H, T0, T0 + 4 * H, T0 + 10 * H, T0 + 11 * H])
+    assert cuts == [(T0, T0 + 4 * H), (T0 + 4 * H, T0 + 10 * H)]
+
+
+def test_the_cards_that_priced_an_interval_are_each_named_once():
+    t = uuid.uuid4()
+    base = _card(T0 - H, vcpu=1.0)
+    back = Card(effective_from=T0 + 2 * H, currency="CAD", vcpu=0, ram_gb=0, disk_gb=0, vm=0, use_default=True)
+    own = Card(effective_from=T0 + H, currency="CAD", vcpu=5, ram_gb=0, disk_gb=0, vm=0, tenant_id=t)
+    book = RateBook.of({None: [base], t: [own, back]})
+    # the default, the tenant's own, then back on the default: the default is named once
+    assert book.cards_used(t, T0, T0 + 4 * H) == [base, own]
+    assert book.cards_used(t, T0 + 3 * H, T0 + 4 * H) == [base]
+    assert book.cards_used(t, T0, T0) == []

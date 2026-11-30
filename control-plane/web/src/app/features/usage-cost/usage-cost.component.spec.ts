@@ -163,6 +163,50 @@ describe('UsageCostComponent', () => {
     expect(money(90, 'EUR')).not.toBe(money(90, 'CAD'));
   });
 
+  it('over the last 6 months, asks for the month split and shows the months and the busiest one', async () => {
+    await setup();
+    expect(el.querySelector('tn-usage-months')).toBeNull(); // a single month: no split
+    const month = (from: string, to: string, total: number) => ({
+      period_from: from, period_to: to, totals: { ...FIG, cost_total: total }, students: 2,
+      tenants: [{ ...FIG, cost_total: total, tenant_id: 't1', label: 'Kingston campus' }], unattributed: FIG,
+    });
+    usage.cost.and.returnValue(of({
+      ...REPORT, students: 2, card_changes: [],
+      months: [month('2026-10-01T04:00:00Z', '2026-11-01T04:00:00Z', 400), month('2026-11-01T04:00:00Z', '2026-11-28T10:00:00Z', 220)],
+    }));
+    component.periodKey.set('six');
+    component.load();
+    fixture.detectChanges();
+    const asked = usage.cost.calls.mostRecent().args[0];
+    expect(asked.monthStarts!.length).toBe(5);
+    expect(asked.monthStarts!.every(m => m > asked.from && m < asked.to)).toBeTrue();
+    expect(el.querySelector('tn-usage-months')).not.toBeNull();
+    expect(el.querySelector('.hero')!.textContent).toContain('Busiest month');
+    expect(el.querySelector('.hero')!.textContent).toContain('$400.00');
+    // The CSV and a drill-down cover the same instants as the table.
+    usage.costCsv.and.returnValue(of(new Blob([''])));
+    component.downloadCsv();
+    expect(usage.costCsv.calls.mostRecent().args[0].monthStarts).toEqual(asked.monthStarts);
+    component.select(component.rows()[0]);
+    expect(usage.student).toHaveBeenCalledWith(jasmine.any(String), asked.from, asked.to);
+  });
+
+  it('says which rate card priced each range in the drill-down', async () => {
+    await setup();
+    usage.student.and.returnValue(of({
+      user_id: 'u-fox', period_from: REPORT.period_from, period_to: REPORT.period_to, totals: { ...FIG, cost_total: 90 },
+      intervals: [{
+        ...FIG, cost_total: 90, source: 'lab', source_id: 'l1', range_id: 'r1', course_id: 'c1', class_id: null,
+        start: '2026-08-25T18:00:00Z', end: '2026-09-05T21:30:00Z', vcpu: 4, ram_gb: 8, disk_gb: 120, vms: 1,
+        approximate: false, open: false, compute: true, range_name: 'lab-fox', course_name: null, class_name: null,
+        priced_by: [{ effective_from: '2026-06-01T12:00:00Z', tenant_id: null }, { effective_from: '2026-09-01T12:00:00Z', tenant_id: 't1' }],
+      }],
+    }));
+    component.select(component.rows()[0]);
+    fixture.detectChanges();
+    expect(el.querySelector('.drill')!.textContent).toMatch(/Priced at platform default from .*2026, then its own rate card from .*2026/);
+  });
+
   it('says why when the report fails', async () => {
     await setup();
     usage.cost.and.returnValue(throwError(() => new HttpErrorResponse({ status: 403, error: { detail: 'Not permitted' } })));

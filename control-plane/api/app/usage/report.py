@@ -7,7 +7,7 @@ from __future__ import annotations
 import csv
 import io
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 
@@ -17,7 +17,9 @@ from sqlalchemy.orm import Session
 from ..classes.models import Class
 from ..models import Course, Tenant, User
 from .derive import LAB, UNATTRIBUTED, Interval, derive
-from .rates import Priced, RateBook
+from .rates import Card, Priced, RateBook
+
+MAX_MONTHS = 24  # month starts one report may split at
 
 
 class GroupBy(str, Enum):
@@ -115,23 +117,13 @@ def price(book: RateBook, iv: Interval) -> Priced:
     )
 
 
-def build(
-    db: Session,
-    tenant_ids: set[uuid.UUID] | None,
-    start: datetime,
-    end: datetime,
-    by: GroupBy,
-    now: datetime | None = None,
-) -> tuple[list[Row], Priced]:
-    intervals = derive(db, tenant_ids, start, end, now)
-    book = RateBook(db, tenant_ids)
+def _group(priced: list[tuple[Interval, Priced]], by: GroupBy) -> tuple[dict[str, Row], set[str], Priced]:
     rows: dict[str, Row] = {}
     name_ids: set[str] = set()
     total = Priced()
-    for iv in intervals:
+    for iv, p in priced:
         key, name_id = _key(iv, by)
         row = rows.setdefault(key, Row(key=key, label="", tenant_id=iv.tenant_id))
-        p = price(book, iv)
         row.priced.add(p)
         total.add(p)
         row.intervals += 1
@@ -140,11 +132,103 @@ def build(
         row.size_unknown = row.size_unknown or not iv.size_known
         if name_id:
             name_ids.add(name_id)
-    names = _names(db, by, name_ids, tenant_ids)
+    return rows, name_ids, total
+
+
+def _ordered(rows: dict[str, Row], names: dict[str, str], by: GroupBy) -> list[Row]:
     for row in rows.values():
         row.label = names.get(row.key) or _fallback_label(row.key, by)
-    ordered = sorted(rows.values(), key=lambda r: (-r.priced.total, -r.priced.vcpu_hours, r.label))
-    return ordered, total
+    return sorted(rows.values(), key=lambda r: (-r.priced.total, -r.priced.vcpu_hours, r.label))
+
+
+def build(
+    db: Session,
+    tenant_ids: set[uuid.UUID] | None,
+    start: datetime,
+    end: datetime,
+    by: GroupBy,
+    now: datetime | None = None,
+) -> tuple[list[Row], Priced]:
+    found = build_report(db, tenant_ids, start, end, by, now)
+    return found.rows, found.total
+
+
+@dataclass
+class Month:
+    """One calendar month of a report: each organisation's cost with a Student behind it,
+    and the unattributed cost on its own, so the two add up to the month's total."""
+
+    start: datetime
+    end: datetime
+    total: Priced = field(default_factory=Priced)
+    tenants: dict[uuid.UUID | None, Priced] = field(default_factory=dict)
+    unattributed: Priced = field(default_factory=Priced)
+    students: set[uuid.UUID] = field(default_factory=set)
+    rows: list[Row] = field(default_factory=list)
+
+
+@dataclass
+class Report:
+    rows: list[Row]
+    total: Priced
+    students: set[uuid.UUID] = field(default_factory=set)
+    months: list[Month] | None = None
+    changes: list[Card] = field(default_factory=list)
+    tenant_names: dict[str, str] = field(default_factory=dict)
+
+
+def segments(start: datetime, end: datetime, month_starts: list[datetime]) -> list[tuple[datetime, datetime]]:
+    """``[start, end)`` cut at each month start inside it (the caller's calendar months)."""
+    points = [start, *[m for m in month_starts if start < m < end], end]
+    return list(zip(points, points[1:], strict=False))
+
+
+def build_report(
+    db: Session,
+    tenant_ids: set[uuid.UUID] | None,
+    start: datetime,
+    end: datetime,
+    by: GroupBy,
+    now: datetime | None = None,
+    month_starts: list[datetime] | None = None,
+) -> Report:
+    """The report; with ``month_starts`` also split month by month. The usage is derived
+    once: each interval is cut at the month starts and each piece priced on its own, so a
+    month equals the report of that month alone."""
+    intervals = derive(db, tenant_ids, start, end, now)
+    book = RateBook(db, tenant_ids)
+    rows, name_ids, total = _group([(iv, price(book, iv)) for iv in intervals], by)
+    students = {iv.user_id for iv in intervals if iv.user_id is not None}
+    out = Report(rows=[], total=total, students=students)
+    if month_starts is not None:
+        out.months = []
+        out.changes = book.changes(start, end)
+        for a, b in segments(start, end, month_starts):
+            month = Month(start=a, end=b)
+            pieces = [(part, price(book, part)) for iv in intervals if (part := _clip(iv, a, b)) is not None]
+            for iv, p in pieces:
+                month.total.add(p)
+                if iv.user_id is None:
+                    month.unattributed.add(p)
+                else:
+                    month.tenants.setdefault(iv.tenant_id, Priced()).add(p)
+                    month.students.add(iv.user_id)
+            month_rows, month_ids, _ = _group(pieces, by)
+            name_ids |= month_ids
+            month.rows = list(month_rows.values())
+            out.months.append(month)
+        tenant_ids_seen = {str(t) for m in out.months for t in m.tenants if t is not None}
+        out.tenant_names = _names(db, GroupBy.tenant, tenant_ids_seen, tenant_ids)
+    names = _names(db, by, name_ids, tenant_ids)
+    out.rows = _ordered(rows, names, by)
+    for month in out.months or []:
+        month.rows = _ordered({r.key: r for r in month.rows}, names, by)
+    return out
+
+
+def _clip(iv: Interval, start: datetime, end: datetime) -> Interval | None:
+    a, b = max(iv.start, start), min(iv.end, end)
+    return replace(iv, start=a, end=b) if b > a else None
 
 
 def student_intervals(
@@ -154,10 +238,14 @@ def student_intervals(
     start: datetime,
     end: datetime,
     now: datetime | None = None,
-) -> list[tuple[Interval, Priced]]:
+) -> list[tuple[Interval, Priced, list[Card]]]:
+    """Each interval with its cost and the rate cards that priced it."""
     book = RateBook(db, tenant_ids)
     found = derive(db, tenant_ids, start, end, now, user_id=user_id)
-    return [(iv, price(book, iv)) for iv in sorted(found, key=lambda i: i.start)]
+    return [
+        (iv, price(book, iv), book.cards_used(iv.tenant_id, iv.start, iv.end))
+        for iv in sorted(found, key=lambda i: i.start)
+    ]
 
 
 CSV_COLUMNS = (
@@ -182,35 +270,45 @@ CSV_COLUMNS = (
 )
 
 
-def to_csv(rows: list[Row]) -> str:
+def to_csv(rows: list[Row], months: list[Month] | None = None) -> str:
+    """One line per row; over more than one month, one line per row per month, with the
+    month's start first."""
     buf = io.StringIO()
     w = csv.writer(buf)
+    if months is not None and len(months) > 1:
+        w.writerow(("month", *CSV_COLUMNS))
+        for m in months:
+            for r in m.rows:
+                w.writerow([m.start.isoformat(), *_line(r)])
+        return buf.getvalue()
     w.writerow(CSV_COLUMNS)
     for r in rows:
-        p = r.priced
-        w.writerow(
-            [
-                r.key,
-                _safe(r.label),
-                r.tenant_id or "",
-                f"{p.vcpu_hours:.2f}",
-                f"{p.ram_gb_hours:.2f}",
-                f"{p.disk_gb_hours:.2f}",
-                f"{p.vm_hours:.2f}",
-                f"{p.cost_vcpu:.2f}",
-                f"{p.cost_ram:.2f}",
-                f"{p.cost_disk:.2f}",
-                f"{p.cost_vm:.2f}",
-                f"{p.total:.2f}",
-                p.currency,
-                f"{p.unpriced_hours:.2f}",
-                r.intervals,
-                r.open,
-                "yes" if r.approximate else "no",
-                "yes" if r.size_unknown else "no",
-            ]
-        )
+        w.writerow(_line(r))
     return buf.getvalue()
+
+
+def _line(r: Row) -> list:
+    p = r.priced
+    return [
+        r.key,
+        _safe(r.label),
+        r.tenant_id or "",
+        f"{p.vcpu_hours:.2f}",
+        f"{p.ram_gb_hours:.2f}",
+        f"{p.disk_gb_hours:.2f}",
+        f"{p.vm_hours:.2f}",
+        f"{p.cost_vcpu:.2f}",
+        f"{p.cost_ram:.2f}",
+        f"{p.cost_disk:.2f}",
+        f"{p.cost_vm:.2f}",
+        f"{p.total:.2f}",
+        p.currency,
+        f"{p.unpriced_hours:.2f}",
+        r.intervals,
+        r.open,
+        "yes" if r.approximate else "no",
+        "yes" if r.size_unknown else "no",
+    ]
 
 
 def _safe(text: str) -> str:
@@ -219,4 +317,18 @@ def _safe(text: str) -> str:
     return "'" + text if text[:1] in ("\t", "\r") or text.lstrip()[:1] in ("=", "+", "-", "@") else text
 
 
-__all__ = ["GroupBy", "Row", "UNATTRIBUTED", "build", "in_scope", "student_intervals", "to_csv", "CSV_COLUMNS"]
+__all__ = [
+    "GroupBy",
+    "MAX_MONTHS",
+    "Month",
+    "Report",
+    "Row",
+    "UNATTRIBUTED",
+    "build",
+    "build_report",
+    "in_scope",
+    "segments",
+    "student_intervals",
+    "to_csv",
+    "CSV_COLUMNS",
+]

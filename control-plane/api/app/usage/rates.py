@@ -32,6 +32,7 @@ class Card:
     disk_gb: float
     vm: float
     use_default: bool = False  # a tenant's return to the platform default: prices nothing itself
+    tenant_id: uuid.UUID | None = None  # whose card: None is the platform default
 
 
 @dataclass
@@ -79,6 +80,7 @@ def _card(row: RateCard) -> Card:
         disk_gb=float(row.per_gb_disk_hour),
         vm=float(row.per_vm_hour),
         use_default=bool(row.use_default),
+        tenant_id=row.tenant_id,
     )
 
 
@@ -122,6 +124,24 @@ class RateBook:
         return sorted(
             {c.effective_from for k in keys for c in self._by_tenant.get(k, []) if start < c.effective_from < end}
         )
+
+    def changes(self, start: datetime, end: datetime) -> list[Card]:
+        """Every card in this book that starts inside ``(start, end)``, in order: where a
+        price changed in the period, for the tenants the book was loaded for."""
+        found = [c for cards in self._by_tenant.values() for c in cards if start < c.effective_from < end]
+        return sorted(found, key=lambda c: (c.effective_from, str(c.tenant_id or "")))
+
+    def cards_used(self, tenant_id: uuid.UUID | None, start: datetime, end: datetime) -> list[Card]:
+        """The cards that price ``[start, end)``, in order; more than one when a card changes
+        inside it. Empty when no card is in force."""
+        if end <= start:
+            return []
+        out: list[Card] = []
+        for a in [start, *self._changes(tenant_id, start, end)]:
+            card = self.in_force(tenant_id, a)
+            if card is not None and card not in out:
+                out.append(card)
+        return out
 
     def price(
         self,

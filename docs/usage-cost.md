@@ -63,7 +63,7 @@ Split RAM and disk out the same way if you want them priced separately.
 
 | Endpoint | Permission |
 |---|---|
-| `GET /usage/cost?from&to&group_by=student\|course\|class\|tenant[&tenant_id]` | `usage:read` |
+| `GET /usage/cost?from&to&group_by=student\|course\|class\|tenant[&tenant_id][&month_start...]` | `usage:read` |
 | `GET /usage/cost.csv` (same query) | `usage:read` |
 | `GET /usage/cost/students/{user_id}` (interval drill-down) | `usage:read` |
 | `GET /usage/rate-cards`, `POST /usage/rate-cards` | `usage:read`, `usage:admin` |
@@ -71,7 +71,8 @@ Split RAM and disk out the same way if you want them priced separately.
 - **Defaults.** The period defaults to the start of this month (UTC) up to now.
 - **Who sees what.** A tenant admin sees their own tenant. The platform administrator sees every tenant, or one tenant with `tenant_id`.
 - **Deleted Students.** A deleted Student's history stays in the report, labelled "Deleted Student".
-- **The drill-down.** Each interval names its range, course and class. To a tenant admin, another tenant's Student and an id that is nobody's both answer 404.
+- **Month by month.** With `month_start` (repeated: each calendar month's start inside the period, in the caller's own time zone, with an offset, in order, at most 24) the report adds `months`. Each month carries its totals, each organisation's cost with a Student behind it, the unattributed cost on its own (the two add up to the month), and its Students. The usage is derived once and each interval is cut at the month starts, so a month equals the report of that month alone. `students` counts each Student once over the whole period. `card_changes` lists the rate cards in the caller's scope (the platform default and their own; every tenant's for the platform administrator) that start inside the period. A bad `month_start` is a 422; without it the report is as before. The CSV gets a `month` column first, one line per row per month, when the period spans more than one month.
+- **The drill-down.** Each interval names its range, course and class, and the rate cards that priced it (`priced_by`: two or more when a price changed during it). To a tenant admin, another tenant's Student and an id that is nobody's both answer 404.
 - **A range with no tenant** (legacy rows) is its own line, "No organisation", when grouped by tenant.
 
 ## The page (S3)
@@ -81,9 +82,10 @@ Split RAM and disk out the same way if you want them priced separately.
 - **Cost tab.**
   - The top shows the period's total, split into compute and disk. Grouped by Student, it also shows the unattributed amount and the highest-cost Student.
   - The table groups by Student, course or class; the platform administrator also gets Organisation and can pick one organisation.
-  - Periods: this month, last month, or the last 7 days. Months follow the browser's time zone.
+  - Periods: this month, last month, the last 7 days, or the last 6 months (this month and the five before it). Months follow the browser's time zone.
+  - Over the last 6 months the page also shows the busiest month, a cost-per-month chart (compute and disk, with a marker where a rate card starts) and a table of each organisation's cost per month, with unattributed, Students and the cost per Student. The table's last row takes the period's own total and counts each Student once.
   - Rows are sortable. Named rows come first; unattributed, self-serve and "no class" rows come last.
-  - Clicking a Student opens their drill-down: one block per range, with running, stopped (disk only) and approximate hours, and every stretch on demand.
+  - Clicking a Student opens their drill-down: one block per range, with running, stopped (disk only) and approximate hours, the rate card it was priced at, and every stretch on demand.
   - "Download CSV" fetches the same rows through the API client, so the sign-in token goes with it.
 - **Rate cards tab.**
   - Lists the platform default and each organisation's cards, newest first, marked "in force" or "scheduled".

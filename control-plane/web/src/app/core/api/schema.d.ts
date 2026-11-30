@@ -11861,6 +11861,28 @@ export interface components {
              */
             vm_count_needed?: number;
         };
+        /**
+         * CardRef
+         * @description A rate card named by whose it is and when it starts.
+         */
+        CardRef: {
+            /**
+             * Effective From
+             * Format: date-time
+             */
+            effective_from: string;
+            /**
+             * Tenant Id
+             * @description None: the platform default
+             */
+            tenant_id?: string | null;
+            /**
+             * Use Default
+             * @description A return to the platform default: prices nothing itself
+             * @default false
+             */
+            use_default?: boolean;
+        };
         /** CertificationCaptureOut */
         CertificationCaptureOut: {
             /**
@@ -13404,8 +13426,18 @@ export interface components {
         };
         /** CostReportOut */
         CostReportOut: {
+            /**
+             * Card Changes
+             * @description Rate cards in the caller's scope that start inside the period
+             */
+            card_changes?: components["schemas"]["CardRef"][];
             /** Group By */
             group_by: string;
+            /**
+             * Months
+             * @description The period month by month (with month_start)
+             */
+            months?: components["schemas"]["MonthOut"][] | null;
             /**
              * Period From
              * Format: date-time
@@ -13418,6 +13450,11 @@ export interface components {
             period_to: string;
             /** Rows */
             rows: components["schemas"]["CostRow"][];
+            /**
+             * Students
+             * @description Students with any usage in the period (with month_start)
+             */
+            students?: number | null;
             totals: components["schemas"]["Figures"];
         };
         /** CostRow */
@@ -17039,6 +17076,70 @@ export interface components {
             score: number;
             /** Status */
             status: string;
+        };
+        /** MonthOut */
+        MonthOut: {
+            /**
+             * Period From
+             * Format: date-time
+             */
+            period_from: string;
+            /**
+             * Period To
+             * Format: date-time
+             */
+            period_to: string;
+            /**
+             * Students
+             * @description Students with any usage in the month
+             */
+            students: number;
+            /**
+             * Tenants
+             * @description Each organisation's cost with a Student behind it
+             */
+            tenants: components["schemas"]["MonthTenant"][];
+            totals: components["schemas"]["Figures"];
+            /** @description Ranges with no Student; with tenants, adds up to totals */
+            unattributed: components["schemas"]["Figures"];
+        };
+        /** MonthTenant */
+        MonthTenant: {
+            /** Cost Disk */
+            cost_disk: number;
+            /** Cost Ram */
+            cost_ram: number;
+            /** Cost Total */
+            cost_total: number;
+            /** Cost Vcpu */
+            cost_vcpu: number;
+            /** Cost Vm */
+            cost_vm: number;
+            /**
+             * Currency
+             * @description Empty: nothing priced; 'mixed': cards in more than one currency
+             */
+            currency: string;
+            /** Disk Gb Hours */
+            disk_gb_hours: number;
+            /** Label */
+            label: string;
+            /** Ram Gb Hours */
+            ram_gb_hours: number;
+            /**
+             * Tenant Id
+             * @description None: ranges with no organisation
+             */
+            tenant_id: string | null;
+            /**
+             * Unpriced Hours
+             * @description Hours with no rate card in force: counted, not costed
+             */
+            unpriced_hours: number;
+            /** Vcpu Hours */
+            vcpu_hours: number;
+            /** Vm Hours */
+            vm_hours: number;
         };
         /** MoodleEnrolmentResultsOut */
         MoodleEnrolmentResultsOut: {
@@ -22023,6 +22124,11 @@ export interface components {
             end: string;
             /** Open */
             open: boolean;
+            /**
+             * Priced By
+             * @description The rate cards that priced it: two or more when a card changed inside it
+             */
+            priced_by?: components["schemas"]["CardRef"][];
             /** Ram Gb */
             ram_gb: number;
             /** Ram Gb Hours */
@@ -40969,6 +41075,8 @@ export interface operations {
                 group_by?: components["schemas"]["GroupBy"];
                 /** @description Platform administrator: one tenant (default: all) */
                 tenant_id?: string | null;
+                /** @description Split the period month by month at these instants: the start of each calendar month inside it, in the caller's time zone. With a zone offset, in order, inside the period; at most 24. */
+                month_start?: string[] | null;
             };
             header?: never;
             path?: never;
@@ -41003,6 +41111,8 @@ export interface operations {
                 to?: string | null;
                 group_by?: components["schemas"]["GroupBy"];
                 tenant_id?: string | null;
+                /** @description Split the period month by month at these instants: the start of each calendar month inside it, in the caller's time zone. With a zone offset, in order, inside the period; at most 24. */
+                month_start?: string[] | null;
             };
             header?: never;
             path?: never;
