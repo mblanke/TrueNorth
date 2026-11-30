@@ -9,7 +9,7 @@ import { RateCard, UsageApiService } from '@core/services/usage-api.service';
 import type { Tenant } from '@core/models';
 import { apiError } from '../ranges/range-capabilities';
 import {
-  HOURS_PER_MONTH, Helper, RateForm, byInstant, diskPerMonth, inForce, isoToLocal, money, nextScheduled, prefill, rate,
+  HOURS_PER_MONTH, Helper, RateForm, byInstant, diskPerMonth, formInstant, inForce, isoToLocal, money, nextScheduled, prefill, rate,
   rateCardBody, suggestRates,
 } from './usage-cost.util';
 
@@ -239,13 +239,12 @@ export class RateCardsComponent implements OnInit {
     return this.mayEnd(s) && !c.use_default && this.isFuture(c) && this.scheduledAs(c) === 'scheduled';
   }
 
-  /** The organisation's first card with a price of its own that still takes effect after the
-   *  instant the return form would send: a return dated before it does not stop it. */
+  /** The organisation's first scheduled card (a future start, a price of its own) that still
+   *  takes effect after the instant the return form would send: a return dated before it does
+   *  not stop it. Null while the date field is empty or half-typed. */
   stillScheduled(f: RateForm): RateCard | null {
-    if (!f.useDefault || !f.tenantId) return null;
-    const exact = f.exactFrom && isoToLocal(f.exactFrom) === f.effectiveFrom ? f.exactFrom : null;
-    const from = exact ?? new Date(f.effectiveFrom).toISOString();
-    if (!exact && Number.isNaN(Date.parse(from))) return null;
+    const from = f.useDefault && f.tenantId ? formInstant(f) : null;
+    if (!from) return null;
     return this.cards()
       .filter(c => c.tenant_id === f.tenantId && !c.use_default && this.isFuture(c) && this.scheduledAs(c) === 'scheduled'
         && byInstant(c.effective_from, from) > 0)

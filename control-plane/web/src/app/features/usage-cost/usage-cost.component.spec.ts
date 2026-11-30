@@ -359,6 +359,39 @@ describe('RateCardsComponent', () => {
     expect(row('Pays the platform default').querySelector('.link')).toBeNull(); // a return is not cancelled here
   });
 
+  it('keeps the return form working while its date is empty or half-typed', async () => {
+    await setup(false);
+    usage.rateCards.and.returnValue(of([CARD('now', null, '2026-11-15T00:00:00Z'), CARD('later', 't1', '2099-03-01T00:00:00Z')]));
+    component.load();
+    fixture.detectChanges();
+    component.cancel(component.scopes()[1], component.cards()[1]);
+    component.form()!.effectiveFrom = '';
+    expect(() => fixture.detectChanges()).not.toThrow();
+    component.save();
+    fixture.detectChanges();
+    expect(usage.createRateCard).not.toHaveBeenCalled();
+    expect(el.querySelector('aside .error')!.textContent).toContain('Set when the card takes over');
+  });
+
+  it('lets the platform administrator cancel another organisation\'s card, never a replaced one', async () => {
+    await setup(true);
+    const at = '2099-03-01T00:00:00Z';
+    usage.rateCards.and.returnValue(of([
+      CARD('now', null, '2026-11-15T00:00:00Z'), CARD('first', 't2', at),
+      { ...CARD('second', 't2', at), created_at: '2099-03-02T00:00:00Z' }, // a price added later for the same instant
+    ]));
+    component.load();
+    fixture.detectChanges();
+    const theirs = [...el.querySelectorAll('section.panel:not(.hero)')].find(p => p.textContent!.includes('card first'))!;
+    const row = (text: string) => [...theirs.querySelectorAll('.row')].find(r => r.textContent!.includes(text))!;
+    expect(row('card first').querySelector('.chip')!.textContent).toBe('replaced');
+    expect(row('card first').querySelector('.link')).toBeNull();
+    (row('card second').querySelector('.link') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    component.save();
+    expect(usage.createRateCard).toHaveBeenCalledWith(jasmine.objectContaining({ use_default: true, tenant_id: 't2', effective_from: at }));
+  });
+
   it('offers no cancel on a scheduled platform default card or to a tenant admin of another organisation', async () => {
     await setup(false);
     usage.rateCards.and.returnValue(of([
