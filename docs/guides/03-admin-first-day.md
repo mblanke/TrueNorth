@@ -1,6 +1,6 @@
 # 03 — Administrator: your first day
 
-Version: 1.1 · Applies to: v1.2.0-rc22 · Last reviewed: 2026-11-18
+Version: 1.2 · Applies to: v1.2.0-rc25 · Last reviewed: 2026-11-30
 
 For the administrator of a freshly installed TrueNorth Range site. It starts after the
 installer has finished ([02-install-guide.md](02-install-guide.md)) and ends when instructors
@@ -44,8 +44,8 @@ card → button**.
 
 The **platform administrator** is an Admin of the platform tenant. Only they can publish the
 Rules of use, create tenants, set the over-capacity policy, promote golden images, import
-feed bundles, manage the result-transfer trust keys, send a test email, and edit the shared
-content themes and review cycles.
+feed bundles, manage the result-transfer trust keys, send a test email, edit the shared
+content themes and review cycles, and set the platform default rate card (section 14).
 
 > **Check this first on a multi-tenant site.** Who counts as platform administrator comes
 > from `PLATFORM_TENANT_ID`. The installer now passes it to the API from
@@ -167,8 +167,8 @@ Self-serve labs ignore **Warn**: a lab that doesn't fit is always refused.
 
 ### Site time zone
 
-Times the app says in words ("Labs are busy, next free at 14:00") and the day-before
-roll-call reminder use the site's time zone: `tn_site_timezone` in the installer (an IANA
+Times the app says in words ("Labs are busy, next free at 14:00"), the day-before
+roll-call reminder and a class's last day of roll-call sign-in use the site's time zone: `tn_site_timezone` in the installer (an IANA
 name such as `America/Toronto`). Left empty, it is the host's own zone, else UTC. A change
 needs an installer re-run. (The API shows it as `site_timezone` in `GET /schedule/settings`.)
 
@@ -528,6 +528,23 @@ Moodle **and** the course has been published to it. To turn it on, set the varia
 [`docs/runbooks/moodle.md`](../runbooks/moodle.md) to publish a course. Nothing in sections 1
 to 12 changes.
 
+---
+
+## 14. Usage and cost
+
+What each Student's ranges cost to run lives in **Admin → Usage and cost** (admins only:
+instructors, observers and Students never see it). Its **Cost** tab groups by Student,
+course or class (the platform administrator also by organisation), with a CSV download; its
+**Rate cards** tab holds the prices.
+
+**No cost appears until the platform administrator adds the platform default rate card.**
+The install creates none: until then the page shows hours, marked unpriced. The platform
+administrator opens **Rate cards → New rate card**, leaves **Applies to** on **Platform
+default**, enters the rates and presses **Save rate card**. An organisation's admin can then
+add its own card, which replaces the default for that organisation. Cards are never edited:
+a new price is a new card from a later date. How the figures are worked out, and how to
+derive a rate from hardware cost: [`docs/usage-cost.md`](../usage-cost.md).
+
 ## Using the API for the API-only steps
 
 1. Get a token from a terminal with the device grant (`truenorth-cli` client, a browser
@@ -621,4 +638,5 @@ Site: ____________________   Date: __________   Admin: ____________________
 [ ] Tenants and units checked; instructors, range ops and observers given their roles
 [ ] Approval queue checked (Calendar → Events → Awaiting approval)
 [ ] Content calendar opened; Stale now list reviewed
+[ ] Usage and cost: platform default rate card added (Rate cards → New rate card), or hours only accepted
 ```
