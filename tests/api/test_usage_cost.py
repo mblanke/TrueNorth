@@ -1207,3 +1207,80 @@ def test_one_students_derivation_reads_only_their_own_labs_and_classes(world, mo
     d.derive(db, {w["a"]}, T0 - H, T0 + 9 * H, now=T0 + 9 * H, user_id=bob.id)
     assert [iv.source_id for iv in seen["lab_intervals"]] == [theirs.id]
     assert seen["class_intervals"] == [] and "other_range_intervals" not in seen
+
+
+# ── #560: an inactive tenant ────────────────────────────────────────────────
+def test_an_inactive_tenant_only_gets_a_price_that_starts_in_the_past(client, priced, clock):
+    w = priced
+    db = w["db"]
+    gone = real_tenant(db, "cost-gone")
+    gone.is_active = False
+    db.commit()
+    minute = timedelta(minutes=1)
+    card = {"per_vcpu_hour": "0.5", "tenant_id": str(gone.id)}
+
+    def post(body, start):
+        return client.post("/usage/rate-cards", json={**body, "effective_from": start.isoformat()})
+
+    with acting(real_user(db, UserRole.admin, w["a"])):  # the platform tenant here
+        # later, now, and inside the clock allowance: none of them corrects history
+        for start in (clock + H, clock, clock - 2 * minute):
+            resp = post(card, start)
+            assert resp.status_code == 409 and "inactive" in resp.json()["detail"], start
+        assert db.query(RateCard).filter(RateCard.tenant_id == gone.id).count() == 0
+        resp = post(card, clock - H)
+        assert resp.status_code == 201 and resp.json()["tenant_id"] == str(gone.id)
+        # ending its price is allowed from any date
+        assert post({**card, "use_default": True}, clock + H).status_code == 201
+        # an active tenant is priced from any date, as before
+        assert post({**card, "tenant_id": str(w["b"])}, clock + H).status_code == 201
+    # its own admin cannot back-date, so can set no price at all: there is no gap between the two rules
+    with acting(real_user(db, UserRole.admin, gone.id)):
+        own = {"per_vcpu_hour": "0.5"}
+        assert [post(own, at).status_code for at in (clock + H, clock, clock - 2 * minute)] == [409, 409, 409]
+        assert [post(own, at).status_code for at in (clock - 6 * minute, clock - H)] == [403, 403]
+        assert post({**own, "use_default": True}, clock + H).status_code == 201
+    assert db.query(RateCard).filter(RateCard.tenant_id == gone.id, RateCard.use_default.is_(False)).count() == 1
+    # and a tenant admin naming it learns nothing: 403 as for any other tenant, before any lookup
+    with acting(real_user(db, UserRole.admin, w["b"])):
+        resp = post(card, clock + H)
+        assert resp.status_code == 403 and "another tenant" in resp.json()["detail"]
+
+
+# ── #559: a scheduled card cancelled at its own instant, through the database ──
+@pytest.mark.parametrize("return_added_later", [True, False])
+def test_a_return_at_a_cards_own_instant_wins_only_if_added_later(client, priced, return_added_later):
+    w = priced
+    _usage_in_b(w)  # tenant B: usage from T0; the platform default prices a vCPU-hour at 0.01
+    db = w["db"]
+    start = (T0 + H).replace(microsecond=123456)  # the API keeps microseconds
+    first, second = T0 - 2 * H, T0 - H
+    db.add(
+        RateCard(
+            id=uuid.uuid4(),
+            tenant_id=w["b"],
+            effective_from=start,
+            per_vcpu_hour=Decimal("1"),
+            created_at=first if return_added_later else second,
+        )
+    )
+    db.add(
+        RateCard(
+            id=uuid.uuid4(),
+            tenant_id=w["b"],
+            effective_from=start,
+            use_default=True,
+            created_at=second if return_added_later else first,
+        )
+    )
+    # the wrong way round on purpose: the order must come from created_at, not from insertion
+    db.commit()
+    with acting(real_user(db, UserRole.admin, w["b"])):
+        totals = client.get("/usage/cost", params=_q()).json()["totals"]
+        listed = [c["use_default"] for c in client.get("/usage/rate-cards").json() if c["tenant_id"] == str(w["b"])]
+    at_default = totals["vcpu_hours"] * 0.01
+    if return_added_later:
+        assert totals["cost_vcpu"] == pytest.approx(at_default, abs=0.01)  # the card never took effect
+    else:
+        assert totals["cost_vcpu"] > at_default + 1
+    assert listed == [return_added_later, not return_added_later]  # newest first, as the page reads it

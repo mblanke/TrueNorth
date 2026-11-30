@@ -20,7 +20,9 @@ with ``tenant_id``. A rate card is never edited: a new price is a new card from 
 platform administrator can add a card that starts in the past (to price history on a new
 install, or to correct it); a tenant admin's card starts now or later. The platform
 administrator can also add a card for another tenant. A card is retired by a later one with
-``use_default``: from then on the tenant pays the platform default again.
+``use_default``: from then on the tenant pays the platform default again. An inactive tenant
+can only be given a price that starts in the past, to correct its history; its price can
+still be ended from any date.
 """
 
 from __future__ import annotations
@@ -229,10 +231,20 @@ def create_rate_card(body: RateCardIn, db: Session = Depends(get_db), user: Curr
     if not platform and body.effective_from < _now() - PAST_SKEW:
         raise HTTPException(403, "Only a platform administrator can add a rate card that starts in the past")
     tenant = None if body.platform_wide else (body.tenant_id or own)
-    # tenant-safe: the platform administrator, checked above, naming the tenant to price.
-    other = tenant is not None and tenant != own
-    if other and db.query(Tenant.id).filter(Tenant.id == tenant).scalar() is None:
-        raise HTTPException(404, "Tenant not found")
+    if tenant is not None:
+        # tenant-safe: the caller's own tenant, or the platform administrator, checked above,
+        # naming the tenant to price.
+        found = db.query(Tenant.id, Tenant.is_active).filter(Tenant.id == tenant).first()
+        if found is None and tenant != own:
+            raise HTTPException(404, "Tenant not found")
+        # The same line between "the past" and "now or later" as the back-dating rule above,
+        # so its own admin, who cannot back-date, can set no price at all. Ending a price
+        # (use_default) is always allowed.
+        fresh = not body.use_default and body.effective_from >= _now() - PAST_SKEW
+        if found is not None and found.is_active is False and fresh:
+            raise HTTPException(
+                409, "This tenant is inactive: a rate card for it can only start in the past, to correct its history"
+            )
     zero = body.use_default  # a return to the default carries no rates of its own
     card = RateCard(
         id=uuid.uuid4(),

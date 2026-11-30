@@ -139,6 +139,11 @@ export interface RateForm {
   tenantId?: string | null;
   /** No rates of its own: from the date on, the organisation pays the platform default again. */
   useDefault?: boolean;
+  /** The instant the form was opened for, as the API gave it (it keeps microseconds). The
+   *  date field keeps minutes only; while it still shows this instant, this string is sent
+   *  unchanged, so a card meant to start with another one starts at its exact instant and
+   *  not a moment before it. */
+  exactFrom?: string;
 }
 
 /** The API keeps 10 decimal places of the disk rate (6 of the others): per month / 730
@@ -150,6 +155,13 @@ export function toHourly(perMonth: number): string {
 /** The disk rate per GB-month that a stored per GB-hour rate shows as. */
 export function toMonthly(perHour: string | number): string {
   return String(+(Number(perHour) * HOURS_PER_MONTH).toFixed(6));
+}
+
+/** The disk rate per GB-month as the list shows it: the figure the form would show, and never
+ *  0 for a rate that is not 0. */
+export function diskPerMonth(perHour: string | number): string {
+  const shown = toMonthly(perHour);
+  return Number(perHour) > 0 && Number(shown) === 0 ? 'under 0.000001' : shown;
 }
 
 /** The rates a new card starts from: what the scope it is for (a tenant id, or null for the
@@ -171,14 +183,16 @@ export function prefill(cards: RateCard[], scope: string | null, at = new Date()
  *  administrator, who alone may add a card that starts in the past (the API enforces it). */
 export function rateCardBody(f: RateForm, now = new Date(), allowPast = false): RateCardIn | string {
   if (!f.effectiveFrom) return 'Set when the card takes over.';
-  const from = new Date(f.effectiveFrom);
+  const exact = f.exactFrom && isoToLocal(f.exactFrom) === f.effectiveFrom ? f.exactFrom : null;
+  const from = new Date(exact ?? f.effectiveFrom);
   if (Number.isNaN(from.getTime())) return 'Set when the card takes over.';
+  const effective_from = exact ?? from.toISOString(); // a Date would drop the microseconds
   if (!allowPast && from.getTime() < now.getTime() - 60_000) return 'A card starts now or later: cost already reported never changes.';
   const scope = { platform_wide: f.platformWide, tenant_id: f.platformWide ? null : f.tenantId ?? null };
   if (f.useDefault) {
     if (f.platformWide) return 'The platform default cannot return to itself.';
     return {
-      effective_from: from.toISOString(), currency: /^[A-Z]{3}$/.test(f.currency) ? f.currency : 'CAD',
+      effective_from, currency: /^[A-Z]{3}$/.test(f.currency) ? f.currency : 'CAD',
       per_vcpu_hour: '0', per_gb_ram_hour: '0', per_gb_disk_hour: '0', per_vm_hour: '0',
       notes: f.notes.trim(), use_default: true, ...scope,
     };
@@ -191,7 +205,7 @@ export function rateCardBody(f: RateForm, now = new Date(), allowPast = false): 
   if (!/^[A-Z]{3}$/.test(f.currency)) return 'The currency is a 3-letter code, e.g. CAD.';
   if (Number(f.diskMonth) > 0 && Number(toHourly(Number(f.diskMonth))) === 0) return 'That disk rate is too small to store: it would be saved as 0.';
   return {
-    effective_from: from.toISOString(),
+    effective_from,
     currency: f.currency,
     per_vcpu_hour: Number(f.vcpu).toFixed(6),
     per_gb_ram_hour: Number(f.ram).toFixed(6),
@@ -203,12 +217,29 @@ export function rateCardBody(f: RateForm, now = new Date(), allowPast = false): 
   };
 }
 
+/** Two instants as the API writes them, earliest first. Not a string comparison: the API
+ *  drops a zero fraction ("…30Z" beside "…30.500000Z"), and a Date keeps milliseconds only. */
+export function byInstant(a: string, b: string): number {
+  const micros = (iso: string) => (/\.(\d+)/.exec(iso)?.[1] ?? '').padEnd(9, '0').slice(3);
+  return Date.parse(a) - Date.parse(b) || micros(a).localeCompare(micros(b));
+}
+
 /** The card in force at `at` for one scope (tenant id, or null for the platform default). */
 export function inForce(cards: RateCard[], scope: string | null, at = new Date()): RateCard | null {
   return cards
     .filter(c => c.tenant_id === scope && Date.parse(c.effective_from) <= at.getTime())
     // Two cards from the same instant: the one added later wins, as the API prices it.
-    .sort((a, b) => b.effective_from.localeCompare(a.effective_from) || (b.created_at ?? '').localeCompare(a.created_at ?? ''))[0] ?? null;
+    .sort((a, b) => byInstant(b.effective_from, a.effective_from) || byInstant(b.created_at ?? '', a.created_at ?? ''))[0] ?? null;
+}
+
+/** The organisation's scheduled card whose price would be the next to take effect: its own
+ *  card (not a return to the default) that starts after `at` and is the one in force at its
+ *  own start. Null when it has none, or when one is already cancelled by a later card. */
+export function nextScheduled(cards: RateCard[], scope: string, at = new Date()): RateCard | null {
+  const later = cards
+    .filter(c => c.tenant_id === scope && Date.parse(c.effective_from) > at.getTime())
+    .sort((a, b) => byInstant(a.effective_from, b.effective_from));
+  return later.find(c => !c.use_default && inForce(cards, scope, new Date(c.effective_from))?.id === c.id) ?? null;
 }
 
 export interface Helper {
