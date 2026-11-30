@@ -160,6 +160,8 @@ nodes:
     os: ubuntu-2404
     vlan: dmz
     ip: "10.50.100.20"
+    # This zone's isolation probe (single-homed Linux, staff-only accounts; see "Isolation probes" below).
+    probe: true
     specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
     services: [postfix, spamassassin]
 
@@ -199,6 +201,8 @@ nodes:
     os: windows-server-2022
     vlan: corporate_lan
     ip: "10.50.101.11"
+    # This zone's isolation probe (single-homed, staff-only accounts; see "Isolation probes" below).
+    probe: true
     specs: { cores: 4, memory_mb: 8192, disk_gb: 100 }
     services: [active_directory, dns]
     ad_forest: corp.truenorth.local
@@ -339,6 +343,8 @@ nodes:
     os: windows-server-2022
     vlan: server_vlan
     ip: "10.50.102.40"
+    # This zone's isolation probe (single-homed, staff-only accounts; see "Isolation probes" below).
+    probe: true
     specs: { cores: 4, memory_mb: 16384, disk_gb: 200 }
     services: [iis, dotnet_runtime]
 
@@ -464,6 +470,8 @@ nodes:
     os: ubuntu-2404
     vlan: ot_scada
     ip: "10.50.104.30"
+    # This zone's isolation probe (single-homed Linux, staff-only accounts; see "Isolation probes" below).
+    probe: true
     specs: { cores: 1, memory_mb: 1024, disk_gb: 10 }
     services: [openplc, modbus_tcp]
 
@@ -502,6 +510,8 @@ nodes:
     os: windows-server-2022
     vlan: ad_forest_b
     ip: "10.50.106.10"
+    # This zone's isolation probe (single-homed, staff-only accounts; see "Isolation probes" below).
+    probe: true
     specs: { cores: 4, memory_mb: 8192, disk_gb: 100 }
     services: [active_directory, dns]
     ad_forest: subsidiary.truenorth.local
@@ -556,6 +566,8 @@ nodes:
     os: ubuntu-2404
     vlan: cloud_hybrid
     ip: "10.50.107.30"
+    # This zone's isolation probe (single-homed Linux, staff-only accounts; see "Isolation probes" below).
+    probe: true
     specs: { cores: 2, memory_mb: 2048, disk_gb: 40 }
     services: [azure_arc_sim, log_analytics_agent]
 
@@ -593,6 +605,8 @@ nodes:
     os: ubuntu-2404
     vlan: management
     ip: "10.50.105.30"
+    # This zone's isolation probe (single-homed Linux, staff-only accounts; see "Isolation probes" below).
+    probe: true
     specs: { cores: 1, memory_mb: 1024, disk_gb: 10 }
     services: [chrony]
 
@@ -602,11 +616,37 @@ nodes:
     os: ubuntu-2404
     vlan: security_vlan
     ip: "10.50.103.70"
+    # This zone's isolation probe (single-homed Linux, staff-only accounts; see "Isolation probes" below).
+    probe: true
     specs: { cores: 2, memory_mb: 4096, disk_gb: 500 }
     services: [rsyslog, logstash]
 
+  # Isolation probes (range certification S4, ADR 0013 §4). A build must finish in about
+  # 50 minutes and a range with AD roles spends about 31 of them there, so the build's own
+  # isolation probes usually run out of time; isolation is certified by a staff re-probe
+  # after the build (the range's Certification card, "Probe again"), which counts only when
+  # every zone is measured from a `probe: true` node whose accounts are all staff-only.
+  # Each zone uses a single-homed node with staff-only accounts, Linux where the zone has
+  # one: mail-relay01 (dmz), dc02 (corporate_lan), erp01 (server_vlan), syslog01
+  # (security_vlan), plc01 (ot_scada), ntp01 (management), dc03 (ad_forest_b), arc01
+  # (cloud_hybrid). network_monitoring is SPAN only (no addresses): nothing can probe from it.
+
 resource_totals:
-  total_vms: 54
-  total_cores: 156
-  total_memory_gb: 384
-  total_disk_gb: 7110
+  total_vms: 50
+  total_cores: 142
+  total_memory_gb: 375
+  total_disk_gb: 7350
+
+# Accounts TrueNorth sets at deploy (ADR 0012 §12); every machine not listed keeps its
+# implicit staff login (the built-in Administrator, the Linux build user). Declared here:
+# the isolation probes' login, staff only even in a lab session's range, so a re-probe
+# from them may certify isolation.
+accounts:
+  - { machine: mail-relay01, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: dc02, username: Administrator, generate: true, role: admin, student_visible: false }
+  - { machine: erp01, username: Administrator, generate: true, role: admin, student_visible: false }
+  - { machine: syslog01, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: plc01, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: ntp01, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: dc03, username: Administrator, generate: true, role: admin, student_visible: false }
+  - { machine: arc01, username: ubuntu, generate: true, role: admin, student_visible: false }

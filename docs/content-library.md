@@ -120,10 +120,13 @@ against `scenario-engine/schemas/template.schema.json`
 (`python tools/cli/forge.py template validate <template.yaml>`). A template declares
 VLANs, nodes (each node's image, IP and NICs), firewall rules and accounts; `vm_count`
 is the VM count the nodes build (contract-tested in
-`tests/contracts/test_template_vm_count.py`). Templates carry no provisioning-time or
+`tests/contracts/test_template_vm_count.py`). Every shipped template marks one
+`probe: true` node per zone, an existing staff-only host or a small `probe-<zone>` VM, so a
+staff re-probe after the build can certify its isolation
+(`tests/contracts/test_template_isolation_probes.py`, runbook §7). Templates carry no provisioning-time or
 host-requirement data.
 
-#### Small Enterprise (`small-enterprise`) — v1.0, 6 VMs
+#### Small Enterprise (`small-enterprise`) — v1.0, 8 VMs
 
 | VLAN | Subnet | Purpose |
 |------|--------|---------|
@@ -137,8 +140,9 @@ host-requirement data.
 | `dc-01` | windows-server-2022 | 10.0.2.10 |
 | `ws-01`…`ws-03` | windows-11 | 10.0.3.10–.12 |
 | `fw-01` | pfsense | 10.0.1.1 (one NIC per VLAN) |
+| `probe-mgmt`, `probe-user` | ubuntu-2404 | 10.0.1.240, 10.0.3.240 (isolation probes) |
 
-#### Medium Enterprise (`medium-enterprise`) — v1.0, 8 nodes (no `vm_count`)
+#### Medium Enterprise (`medium-enterprise`) — v1.0, 10 nodes (no `vm_count`)
 
 | VLAN | Subnet | Purpose |
 |------|--------|---------|
@@ -156,26 +160,27 @@ host-requirement data.
 | `ws01`, `ws02` | windows-11 | 10.10.100.10, .11 |
 | `siem01` | ubuntu-2404 | 10.10.40.10 |
 | `fw01` | pfsense | 10.10.40.1 |
+| `probe-corporate`, `probe-management` | ubuntu-2404 | 10.10.100.240, 10.10.40.240 (isolation probes) |
 
 #### Large Enterprise (`large-enterprise`) — v1.0, 50 VMs
 
 Full corporate environment: the largest shipped template by VM count. See
 `content/ranges/large-enterprise/template.yaml` for the node list.
 
-#### Cloud Security Training Environment (`cloud-security`) — v1.0, 16 VMs
+#### Cloud Security Training Environment (`cloud-security`) — v1.0, 19 VMs
 
 Cloud-flavoured training environment (used by the `cloud-breach` scenario). See
 `content/ranges/cloud-security/template.yaml` for the node list.
 
-#### Red Team Operations Environment (`red-team`) — v1.0, 28 VMs
+#### Red Team Operations Environment (`red-team`) — v1.0, 33 VMs
 
 Red-team operations range. See `content/ranges/red-team/template.yaml`.
 
-#### Red vs Blue Cyber Exercise (`red-vs-blue`) — v2.0, 40 VMs
+#### Red vs Blue Cyber Exercise (`red-vs-blue`) — v2.0, 45 VMs
 
 Red-vs-blue exercise range. See `content/ranges/red-vs-blue/template.yaml`.
 
-#### SOC Analyst Training Environment (`soc-training`) — v1.0, 23 VMs
+#### SOC Analyst Training Environment (`soc-training`) — v1.0, 25 VMs
 
 SIEM-focused SOC analyst training environment (used by the
 `incident-response-drill` scenario). See `content/ranges/soc-training/template.yaml`.

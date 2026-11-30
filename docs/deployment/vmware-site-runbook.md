@@ -507,6 +507,27 @@ Use soc-training, or a small PO range. Check:
       first permitted exception (the depot on 8081); keep that exception allowed, or the
       route check stays inconclusive (with no exception configured it is advisory). In
       `enforce` mode a range not proven isolated fails and is powered off
+- [ ] **isolation is certified by a re-probe after the build**, not by the build's own run.
+      A build must finish in about 50 minutes (`worker/fencing.py`) and a range with AD
+      roles spends about 31 of them there, so the build's probes usually end
+      `budget_exhausted` on every zone. Once the range is `ready` (and its AD and product
+      setups have ended), press *Probe again* on its Certification card
+      (`POST /ranges/{id}/certification/isolation-check`). It raises the verdict only when
+      every zone was measured from a `probe: true` node: every shipped template now marks
+      one per zone, either an existing single-homed host whose accounts are all staff-only
+      (a DC, a log or NTP server, a Linux server) or a `probe-<zone>` VM (ubuntu-2404,
+      1 vCPU, 1 GB, no services, no tags, one staff-only `ubuntu` login) where the zone's
+      hosts are Students' (jump hosts, workstations, SOC tools, red and blue team
+      machines) or deliberate targets. The card's *as measured from* line names each probe
+      VM: check it is that node. VMs added per template: small-enterprise 2,
+      medium-enterprise 2, greyspace-internet 2, soc-training 2, cloud-security 3,
+      red-team 5, red-vs-blue 5, large-enterprise 0; the VLAN count does not change.
+      Known gaps, owner decisions: the port-mirror network of large-enterprise and
+      red-vs-blue (`network_monitoring`) holds no address, so it reports *No probe VM* and
+      those ranges stay *incomplete*; a zone with no route to the edge (large-enterprise
+      `ot_scada`, behind its own single-NIC firewall) cannot reach the permitted exception;
+      and a zone whose firewall rules do not pass DNS to the range's DC cannot prove the
+      external-name check (`dns_external` stays *inconclusive* there)
 - [ ] the pfSense LAN interface is the `.1` of each range subnet
 - [ ] Security Onion is set up (`securityonion.status` `ok`, see **7.2**) and sees traffic
       on the monitoring port group (promiscuous mode is enabled only there)
@@ -925,7 +946,7 @@ To check on a new clone:
 The range hosts are esx02–04: 24 physical cores, 48 threads, about 1.5 TB of RAM and
 about 4.9 TB of thin-provisioned storage. **CPU is the bottleneck, not RAM.** How many
 ranges fit depends entirely on how far you overcommit vCPUs. Range sizes are the shipped
-`content/ranges/*/template.yaml` as of 2026-10-07; ranges are sized for realism and quotas
+`content/ranges/*/template.yaml` as of 2026-11-30 (isolation probe VMs included); ranges are sized for realism and quotas
 govern capacity, so these are not targets. The management VMs (TN-MGMT01 and the others)
 use about 34 of the vCPUs below. Recompute after any template change with
 `.venv/bin/python scripts/range-capacity.py` (add `--vcpu-per-thread 2` for the
@@ -933,15 +954,15 @@ use about 34 of the vCPUs below. Recompute after any template change with
 
 | Range | vCPU | RAM | Fits at 4 vCPU/core (96 vCPU, ~62 after mgmt VMs; discovery's conservative figure) | Fits at 4 vCPU/thread (192 vCPU, 158 after mgmt VMs; the provisioner default `VSPHERE_MAX_VCPU_PER_THREAD=4`) |
 |---|---:|---:|---|---|
-| medium-enterprise | 20 | 44 GB | 3 | 7 |
-| cloud-security | 52 | 126 GB | 1 | 3 |
-| soc-training | 69 | 157 GB | 0 | 2 |
-| red-team | 67 | 149 GB | 0 | 2 |
-| red-vs-blue | 82 | 162 GB | 0 | 1 |
+| medium-enterprise | 22 | 46 GB | 2 | 7 |
+| cloud-security | 55 | 129 GB | 1 | 2 |
+| soc-training | 71 | 159 GB | 0 | 2 |
+| red-team | 72 | 154 GB | 0 | 2 |
+| red-vs-blue | 87 | 167 GB | 0 | 1 |
 | large-enterprise | 142 | 375 GB | 0 | 1 (disk: 7.2 TB provisioned; only fits thin) |
 
 Counts are per range type on an otherwise empty lab; mixed ranges share the same 158 vCPU
-(for example one red-team + one cloud-security = 119). The provisioner
+(for example one red-team + one cloud-security = 127). The provisioner
 places per host (64 vCPU each at 4/thread, less the management VMs on that host), so a
 range larger than one host's headroom is split across hosts.
 
