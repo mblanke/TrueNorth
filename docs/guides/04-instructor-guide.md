@@ -1,6 +1,6 @@
 # 04 — Instructor guide: running a class end to end
 
-Version: 1.1 · Applies to: v1.2.0-rc22 · Last reviewed: 2026-11-18
+Version: 1.2 · Applies to: v1.2.0-rc25 · Last reviewed: 2026-11-30
 
 For instructors (and the assistants and observers on their classes). It follows one class
 from creation to close-out. The site must already be set up by an administrator
@@ -51,9 +51,13 @@ The menu you see as an instructor:
 - **Learn:** Learning, Student progress
 - **Create:** Authoring Studio
 - **Prepare & Operate:** Exercises, Ops Center, Telemetry, Schedule, Calendar, Classes
-- **Review:** Scoring & AAR, Unit readiness
+- **Review:** Scoring & AAR, Unit readiness, Students
 - **Help:** Wiki, Support
 - **Admin:** Teams, Infrastructure, AI Orchestrator
+
+**Review → Students** lists your organisation's Students with their progress, and opens one
+Student's record. It is read-only; enrolling and withdrawing stay in **Learn → Student
+progress**.
 
 **Approvals** is no longer on an instructor's menu: only an administrator approves Request
 access. Your Students come in through the roll call.
@@ -78,7 +82,9 @@ Press **Create**. The class opens on its roll call.
 A class can't be deleted, only cancelled. While the class is open, its lead (or an admin)
 sees three buttons on its row in the Classes list:
 
-- **Edit** reopens the form above (name, course, dates, staff) and saves with **Save**.
+- **Edit** reopens the form above (name, course, dates, staff) and saves with **Save**. The
+  course can't change once the class has a session booked, even a draft: cancel those
+  sessions first, or create a new class for the other course.
 - **Hand over** asks for a **New lead instructor**; press **Hand over** to confirm.
 - **Cancel class** asks "Cancel <class>? …" first. **Yes, cancel the class** cancels the
   sessions that have not started, tears the ranges down and sends the Students on the roll
@@ -108,7 +114,9 @@ opens the same page with the class already selected.)
 **Being on the roll call is the approval.** A Student signs in with their AD account, and
 their AD email is matched to the roll call, so enter the address on the Student's AD
 account, not a personal one. They go straight in as a Student of your tenant,
-enrolled on the course. There is no Request access and no waiting.
+enrolled on the course. There is no Request access and no waiting. The roll call admits a
+sign-in up to the end of the class's last day on the site's calendar (the site time zone,
+below).
 
 **Onboarding emails.** A Student with no TrueNorth account yet is emailed "You are on the
 roll call for <class>" when you add them. If they still haven't signed in, they get one

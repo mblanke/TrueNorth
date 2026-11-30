@@ -1,6 +1,6 @@
 # 02 — Install guide
 
-Version: 1.1 · Applies to: v1.2.0-rc22 · Last reviewed: 2026-11-18
+Version: 1.2 · Applies to: v1.2.0-rc25 · Last reviewed: 2026-11-30
 
 **For:** the person installing TrueNorth (the owner or another team).
 **Before you start:** every item on the [01 — Site prerequisites](01-site-prerequisites.md)
@@ -754,8 +754,13 @@ paths are the installer's defaults — `tn_app_dir`, `tn_env_file`, `tn_compose_
 
 **Site time zone.** `tn_site_timezone` (an IANA name such as `America/Toronto`) renders
 `SITE_TIMEZONE`, which the api uses for times it says in words ("Labs are busy, next free at
-HH:MM") and for the day-before roll-call reminder. Left empty it is the host's own zone
-(`timedatectl`), else `UTC`.
+HH:MM"), for the day-before roll-call reminder, and for a class's last day of roll-call
+sign-in. Left empty it is the host's own zone (`timedatectl`), else `UTC`.
+
+**Windows range VMs' time zone** is a separate setting: `tn_vsphere_windows_timezone`
+(`VSPHERE_WINDOWS_TIMEZONE`), a **decimal** Microsoft time zone index applied by Sysprep.
+The default is `35`, Eastern Standard Time (`85` is GMT). Ranges already built keep the zone
+they have.
 
 Read the report at the end. Expected on this site's first run:
 
@@ -931,8 +936,10 @@ and check it again on the far side (`cd kit && sha256sum -c SHA256SUMS`).
 - §6.1: `ansible-galaxy collection install -r /path/to/kit/collections/requirements.yml`.
 - AI (Appendix C) and feeds (06 §7.2) use their offline paths.
 
-The offline signature check (`--offline` with a trusted root) is implemented but has not yet
-been exercised against a real release: the first air-gapped install is that test. Record
+The offline signature check is `--bundle` plus `--trusted-root`; there is no `--offline`
+flag (cosign v3 deprecates it). cosign run that way by hand was checked on `v1.2.0-rc23`
+with no network. The installer itself, with `tn_release_trusted_root` on a host with no
+route out, has not yet been exercised: the first air-gapped install is that test. Record
 the result.
 
 ---

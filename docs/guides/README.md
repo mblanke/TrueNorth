@@ -1,6 +1,6 @@
 # TrueNorth guides (v1.2.0)
 
-Version: 1.1 · Applies to: v1.2.0-rc22 · Last reviewed: 2026-11-18
+Version: 1.2 · Applies to: v1.2.0-rc25 · Last reviewed: 2026-11-30
 
 The guides for people who install, run and use TrueNorth, one per role. Read them in this
 order; each ends with a one-page checklist to print.
@@ -9,7 +9,7 @@ order; each ends with a one-page checklist to print.
 |---|---|---|---|
 | 01 | [Site prerequisites](01-site-prerequisites.md) | The site's infrastructure, network and directory teams; the installer | Hardware by role (the 9U kit as a worked example), VLANs, switch and firewall, DNS, CA, AD, the accounts the site provides |
 | 02 | [Install guide](02-install-guide.md) | Whoever installs TrueNorth | Building the Ubuntu VM, verifying the signed release, running the installer, first sign-in. Appendices: air-gapped install, a minimal AD DC, a GPU AI node, building golden templates from ISO |
-| 03 | [Admin first day](03-admin-first-day.md) | Platform and tenant administrators | The first day after the install: rules of use, roll-call domains, capacity, golden images, tenants, unit readiness, the content calendar and porting proven content |
+| 03 | [Admin first day](03-admin-first-day.md) | Platform and tenant administrators | The first day after the install: rules of use, roll-call domains, capacity, golden images, tenants, unit readiness, the content calendar and porting proven content, usage and cost (rate cards) |
 | 04 | [Instructor guide](04-instructor-guide.md) | Instructors and content authors | Classes, roll call, sessions, consoles and the live view, close-out, exercises and exercise templates |
 | 05 | [Student quick-start](05-student-quick-start.md) | Students | Signing in and taking a course |
 | 06 | [Operations runbook](06-operations-runbook.md) | Whoever runs the platform | Upgrades, backup and restore with the drill, porting golden templates and proven content, common failures, the isolation check, feeds, the AD status sync |
