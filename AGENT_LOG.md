@@ -468,3 +468,29 @@
   - joined members lose non-AD DNS (no forwarder on the DC);
   - the on-site Windows 11 checklist is in runbook §7.4.
 - Next: at the office, build medium-enterprise and run the runbook §7.4 checks.
+||||||| parent of 01b0cb42 (docs: 2026-11-30 afternoon log entry: real ranges, VLANs fixed, why none certify yet)
+
+## 2026-11-30 (afternoon) — on site: real ranges, why none certify yet, VLANs fixed (Mac, wired)
+
+- Released and installed: rc24 (usage and cost) and rc25 (guide re-read, #574; course order
+  on the progress page, #572). rc25 is on the work host with the range uplink to the depot on
+  (owner approved). Range VLAN pool narrowed to 100-156 (work inventory and the host).
+- Site range templates were stale (6 of 8 from 2026-10-14); updated by hand (#573).
+- Real builds on the hardware, first timings: Linux-only 5-VM range about 5 min; small and
+  medium enterprise about 51 min, of which about 31 min is the AD role; teardown 30 s.
+- No range certifies yet. Causes, with evidence, on the site wiki ("Work site: open issues for
+  range builds (2026-11-30)") and in issues #573, #576, #577:
+  - AD forest promotion completes but the build times out and never reboots (fix PR in
+    progress); Windows 11 built-in Administrator disabled after Sysprep; Windows members never
+    joined to the domain (fix PR in progress);
+  - isolation probes get no time in a long build, and no template marks `probe: true` nodes;
+  - Security Onion image has no cloud-init (#576); software catalogue gaps.
+- Fixed on site: range VLANs did not cross between ESXi hosts. UniFi carries only VLANs that
+  exist as networks: created VLAN-only networks 100-156 (the gateway caps networks at 64).
+- VIGILANT MAPLE (Medium Enterprise) repaired by hand and running on one host: DC promoted
+  (one reboot), member server and both workstations joined. Wiki page "VIGILANT MAPLE: Active
+  Directory repair (2026-11-30)".
+- In progress: a small-enterprise build on rc25 with the uplink; install-procedure docs PR;
+  AD and Windows-join worker PRs.
+- Next: land the worker fixes, add staff-only probe nodes to the templates, rebuild, certify,
+  then run the course labs (runner and brief kept on the host in ~tnadmin/prove).
