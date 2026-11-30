@@ -436,3 +436,17 @@
 - `tests/api/test_usage_cost.py::test_labs_that_ended_before_the_period_are_not_loaded`
   failed once in about 15 runs on this Mac and passed alone; not looked into yet.
 - Next: on-site work at the office.
+
+## 2026-11-30 (later) — at the office: #569 merged, rc24, three range builds (Mac, wired)
+
+- #568 merged (flaky lab test: a counter for the activity id); main green.
+- #569 merged on the owner's word: the tenant list carries `is_active`, and the rate-card page
+  leaves inactive organisations out of "Applies to" (#560 page half). The tenant schemas moved
+  out of `schemas.py`, so the MOSA line count went down (1573 to 1559) and no ratchet was raised.
+- rc24 cut on the owner's word: `docs/release-notes/v1.2.0-rc24.md` (four additive migrations
+  for usage and cost, no new setting). rc23 had no usage and cost page.
+- Work host: rc23 installed over rc22. The Security Onion install login was carried from the
+  host's `.env.production` into the work inventory and vault first (backups kept beside them).
+  The demo class's range was a mock; the owner asked to remove the demo.
+- Next: install rc24, then build soc-training, small-enterprise and medium-enterprise in
+  parallel to certify them and start proving their 60 courses.
