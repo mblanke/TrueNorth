@@ -379,19 +379,27 @@ def test_a_member_the_firewall_keeps_from_its_dc_is_not_joined_and_says_why():
     )
 
 
-def test_the_shipped_templates_join_only_members_their_firewall_lets_reach_the_dc():
+def test_every_shipped_templates_firewall_lets_its_members_reach_their_dc():
     """Review of #609: large-enterprise server_vlan, management and cloud_hybrid, and red-team
-    target_db, have no rule to their DC's zone; those joins could only time out."""
+    target_db, had no rule to their DC's zone, so those joins could only time out. The
+    templates now carry AD rules (server-to-corp-ad, mgmt-to-corp-ad, hybrid-to-corp-ad,
+    db-to-corp-ad); no shipped member may be ``ad_join_blocked`` again."""
 
-    def render_shipped(name):
-        tpl = yaml.safe_load((ROOT / f"content/ranges/{name}/template.yaml").read_text())
+    def render_shipped(path):
+        tpl = yaml.safe_load(path.read_text())
         return {v["node_id"]: v for v in render.render_topology(tpl, "ab12cd34", lambda _: "t")["vm_definitions"]}
 
-    large = render_shipped("large-enterprise")
-    blocked = {n for n, v in large.items() if v.get("ad_join_blocked")}
-    # The products in server_vlan (exch01, sp01, sccm01) are flagged too: their own setup joins.
-    assert blocked == {
+    for path in sorted((ROOT / "content/ranges").glob("*/template.yaml")):
+        vms = render_shipped(path)
+        assert not {n for n, v in vms.items() if v.get("ad_join_blocked")}, path.parent.name
+
+    large = render_shipped(ROOT / "content/ranges/large-enterprise/template.yaml")
+    assert {v["node_id"] for v in dj.members(list(large.values()))} == {
         "jump01",
+        "fs01",
+        "print01",
+        *(f"ws{i:02d}" for i in range(1, 11)),
+        "fs02",
         "sql01",
         "sql02",
         "erp01",
@@ -399,24 +407,12 @@ def test_the_shipped_templates_join_only_members_their_firewall_lets_reach_the_d
         "wsus01",
         "aadconnect01",
         "appproxy01",
-        "exch01",
-        "sp01",
-        "sccm01",
     }
-    # A role that needs the domain keeps ad_join; a plain member is left in the workgroup.
-    assert {n for n in blocked if large[n].get("ad_join")} == {"ca01", "aadconnect01", "exch01", "sp01", "sccm01"}
-    assert not blocked & {v["node_id"] for v in dj.members(list(large.values()))}
-    assert {v["node_id"] for v in dj.members(list(large.values()))} == {
-        "fs01",
-        "print01",
-        *(f"ws{i:02d}" for i in range(1, 11)),
-        "fs02",
-    }
-    red = render_shipped("red-team")
-    assert {n for n, v in red.items() if v.get("ad_join_blocked")} == {"t-sql01"}
-    assert red["p-jump02"]["ad_join"] == "targetcorp.local"  # pivot-all passes everything
-    for name in ("medium-enterprise", "small-enterprise", "red-vs-blue", "soc-training", "greyspace-internet"):
-        assert not [n for n, v in render_shipped(name).items() if v.get("ad_join_blocked")], name
+    # The product images there (their own setup joins) reach the DC's global catalog too.
+    rules = yaml.safe_load((ROOT / "content/ranges/large-enterprise/template.yaml").read_text())["network"]
+    assert render.zone_blocks(rules["firewall_rules"], "server_vlan", "corporate_lan", (3268, 3269)) == []
+    red = render_shipped(ROOT / "content/ranges/red-team/template.yaml")
+    assert red["t-sql01"]["ad_join"] == red["p-jump02"]["ad_join"] == "targetcorp.local"
 
 
 def test_record_blocked_gives_the_vm_an_outcome_and_the_range_a_warning():
