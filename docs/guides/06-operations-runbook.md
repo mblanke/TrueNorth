@@ -145,6 +145,17 @@ This fetches from `~/truenorth`, not from GitHub: §4.2 clones the template kit 
 `~/truenorth` checkout, so its `origin` is that local directory and it finds only the tag
 §2.2 fetched into it.
 
+**Compare the range templates by hand.** The content loader adds range templates (and
+scenarios) the site does not have, and skips any whose name already exists, so a release
+that ships changed range templates does **not** update them on a site that loaded them
+before (#573). Ranges built from a stale template do not match the courses written against
+the new one. For each shipped template the site uses, open it in **Authoring Studio →
+Content** → the template → **Edit Template** and compare its YAML with
+`~/truenorth/content/ranges/<template>/template.yaml` in the checkout at the new tag. Where
+they differ and the site has not edited the template on purpose, paste the release's YAML
+in, press **Validate**, then **Save Changes**; destroy and rebuild ranges already built from
+the old version.
+
 Keep the pre-upgrade backup until the next release is stable.
 
 ### 2.4 Roll back
@@ -669,6 +680,10 @@ How instructors and authors then use them: [04 — Instructor guide](04-instruct
 | Everyone is stuck on the Rules of use page | A text nobody can agree to | `docs/runbooks/break-glass.md` "Rules of use" |
 | Readiness degraded: OpenSearch `yellow` | An index asks for a replica on a one-node cluster | Re-run `playbooks/70-telemetry.yml`; by hand: `install/README.md` "OpenSearch" |
 | Every range build fails with 403 | The vCenter role is missing a privilege, or is not assigned | The error names the privilege: 02 §3.2; then `playbooks/90-vsphere.yml` |
+| A range's VMs on different hosts cannot reach each other or their gateway (ARP `INCOMPLETE`); VMs on the same host can | The range's VLAN is not tagged on every range host's switch ports | Tag every pool VLAN on every range host's range vDS uplink ports, layer 2 only; on UniFi, create the missing VLAN-only networks (guide 01 §3.1, §3.4) |
+| Ranges install no software; with depot exceptions set, no range certifies isolated | `tn_vsphere_range_uplink_network` is empty | Set it once the depot uplink exists (guide 01 §3.3), re-run `site.yml` |
+| Destroying a range logs a 403 on the tag delete; `tn-range` tags pile up in vCenter | The role lacks Delete vSphere Tag (#577) | `govc role.update -a TrueNorth-Provision InventoryService.Tagging.DeleteTag` (02 §3.2); delete the leftover tags |
+| A shipped range template differs from the release's after an upgrade | The content loader does not update existing templates (#573) | §2.3, "Compare the range templates by hand" |
 | "MAC … is already used by …" | Another install, or a stray VM, uses this install's MAC slice | Give each install on a vCenter its own `tn_vsphere_mac_pool` (02 §5.3) |
 | "built but not ready: … not reported by VMware Tools" | The guest never showed its planned address (Tools or cloud-init broken in the template) | Check the template; destroy the range; a new build of the template |
 | A VM's `template_login` is `accepted` (Not safe) | The template's build password still logs in | Rebuild that range; if it repeats, the template is wrong: report it to the test site |
@@ -681,6 +696,19 @@ How instructors and authors then use them: [04 — Instructor guide](04-instruct
 | Grafana or another dashboard reads "offline" everywhere | Prometheus is down, not the platform | Check the platform directly: System Health, `dc ps`; then `dc up -d prometheus` |
 | A container is `Up` but its port answers nothing | Restarted without its port mapping | `dc up -d --force-recreate <service>` |
 | `BreakGlassAccountUsed` fires | Someone signed in with the local break-glass account | Expected only during planned recovery; otherwise an incident (`docs/runbooks/incident.md`) |
+
+### 5.1 Known limits in v1.2.0-rc25, and the manual workaround
+
+Seen on hardware on 2026-11-30. Each will be fixed in a later release; until then, do this
+by hand in vCenter or in the guest console.
+
+| Symptom | What happened | Workaround |
+|---|---|---|
+| An AD forest DC reports `Install-ADDSForest timeout` | The promotion did complete; the build stopped waiting first | Restart the DC's guest OS once, then set the DC's DNS client to `127.0.0.1` |
+| Windows 11 VMs: the range Administrator cannot log in. Guest operations answer `vix error codes = (1, 0)` for the right password (a wrong one answers "invalid login") | Sysprep leaves the built-in Administrator disabled on client Windows | Re-run guest customization with one Administrator auto-logon and a run-once `net user Administrator /active:yes` |
+| Windows member VMs are not in the domain | The domain join is not done | In each member, point DNS at the DC, join it (`Add-Computer -DomainName <range domain> -Credential <range domain admin>`), reboot |
+| Security Onion VMs get no address, so SOC ranges never come up | The image has no cloud-init (#576) | None: SOC ranges cannot be used until it is fixed |
+| Isolation evidence missing on a range whose build took longer than about 45 minutes | The build used the time the isolation probes needed | **Probe again** on the Certification card. A re-probe can raise the verdict only from a node marked `probe: true` that uses a staff-only account (§6) |
 
 ---
 

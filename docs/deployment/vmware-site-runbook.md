@@ -24,7 +24,7 @@ record of what exists. This runbook starts where that repo stops. Companion docu
 | vCenter | VCSA 8.0.3 on **esx01** (`vcsa.truenorth.lab`, 192.168.1.10). DC-Lab / CL-Lab, HA on (it cannot restart VMs: storage is local), DRS manual |
 | Storage | **Local only**: `esx01-local` … `esx04-local`, 1.66 TB each. No vSAN, no shared datastore |
 | Network | 1G `vSwitch0` = ESXi management on 192.168.1.0/24. 10G **`vDS-10G`** (MTU 9000): `dPG-vMotion` (20), `dPG-TN-MGMT` (30, 10.30.30.0/24, routed), `dPG-VM-40` (40) |
-| Range VLANs | **100–199 reserved for TrueNorth** and trunked to every host. None created yet |
+| Range VLANs | **100–199 reserved for TrueNorth**. On 2026-11-30, 100–156 (57) were created in UniFi as VLAN-only networks, so only those are trunked to the hosts (step 3 below) |
 | TN-MGMT01 | Ubuntu 24.04, 12 vCPU / 64 GB, esx04, 10.30.30.20, `/srv/truenorth` 500 GB. Docker, Terraform and Packer installed |
 | TN-DC01 | Server 2025, esx03, 10.30.30.10. AD `corp.tnrange.lab`, AD CS + LDAPS |
 | vCenter accounts | `svc-truenorth` exists, **ReadOnly**. The `TrueNorth-Provision` role is staged but **not assigned** |
@@ -83,10 +83,21 @@ Nothing on this day changes the lab.
    - readiness gate
 
    If anything disagrees with §1, stop and find out why before going on.
-3. **Range isolation.** In the UniFi console, confirm that **no network or SVI exists for
-   VLANs 100–199**. The ranges only need the VLANs to be trunked on the 10G host ports.
-   That way, the only exit from a range is a pfSense that TrueNorth deploys inside the range.
-   If a gateway exists on any of those VLANs, ranges have egress.
+3. **Range isolation.** The ranges need their VLANs trunked on the 10G host ports of
+   **every** range host, layer 2 only. UniFi carries only VLANs that exist as networks, so
+   each pool VLAN must exist as a **VLAN-only** network (Settings → Networks → New Virtual
+   Network → VLAN Only, or the controller API): no gateway, no DHCP, no SVI. Port profiles
+   left at the default tag every defined network. In the UniFi console, confirm that every
+   pool VLAN has such a network and that **none of them has a gateway or DHCP**. That way,
+   the only exit from a range is a pfSense that TrueNorth deploys inside the range. If a
+   gateway exists on any of those VLANs, ranges have egress.
+
+   The gateway caps networks (64 here, counting the WANs and existing LANs), so the site
+   has 57 range VLANs, 100–156: set `tn_vsphere_vlan_pool` to `"100-156"`, not the
+   reserved 100–199, or ranges get VLANs no switch carries. Sizing: guide 01 §2.1. A
+   missing VLAN shows as VMs of one range on different hosts that cannot reach each other
+   or their gateway (ARP `INCOMPLETE`), while VMs on the same host can; check it by
+   pinging a zone gateway from a VM on a different host than the range's firewall.
 
 ---
 
@@ -236,6 +247,11 @@ firewall before it puts 10.30.32.10 on it and before anything brings the link up
 > in `install/lab/README.md`, "Ranges reach the depot", have passed; setting it is the
 > last of them.
 
+Until it is set, no software installs in any range, and the isolation check can never
+certify one: the depot exceptions (`tn_range_isolation_exceptions`) must connect from every
+zone, and without the uplink they cannot. So set it as soon as the depot uplink network
+exists and the steps above have passed.
+
 By default a range is fully isolated: its firewall gets one NIC per range zone and
 nothing else, and no range VM can reach the depot. To give ranges the depot, set the
 uplink (in `group_vars/all/main.yml`, or the `.env.production` keys in brackets):
@@ -365,6 +381,8 @@ Check that the role includes these privileges, which the provisioner now uses:
 - `VirtualMachine.GuestOperations.Execute` / `Query` / `Modify` (deploy-time software, §4.1a)
 - `Datastore.AllocateSpace`
 - `Resource.AssignVMToPool`
+- `InventoryService.Tagging.AttachTag` / `ObjectAttachable` / `DeleteTag` (Delete vSphere
+  Tag: without it a destroyed range leaves its `tn-range` tag, #577)
 - `ContentLibrary.*` (read and deploy)
 - `Cryptographer.*`, only if you build Windows 11 with a vTPM
 
@@ -913,6 +931,14 @@ started and then runs in the guest for 20 to 60 minutes) and, for Exchange, Shar
 MECM, `software_and_products` (a setup still running when the build's time budget ends is
 handed to the reconcile task). A range with those products is ready later than
 `total_seconds` says.
+
+Measured on 2026-11-30 on this site's hardware (3 range hosts, local datastores):
+
+| Range | Build | Of which |
+|---|---|---|
+| 5 VMs, Linux only | about 5 min | |
+| small-enterprise and medium-enterprise (with an AD forest) | about 51 min each | about 31 min in the AD role |
+| Teardown of a range | about 30 s | |
 
 Read these before changing how ranges are built: they say whether the minutes go to cloning
 (which linked clones would remove) or to Sysprep and the role installs (which they would not).

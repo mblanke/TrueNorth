@@ -146,6 +146,16 @@ Rules:
 - The installer learns the pool from `tn_vsphere_vlan_pool` (guide 02 §5.3). Its default is
   **100–199** — the work site's values, not the example above. A switch trunked for a pool
   the installer was not told about gets ranges on VLANs the trunk does not carry.
+- **Size the pool to the VLANs the switches actually carry**, not to a round block. Each
+  range takes one pool VLAN per network zone of its template, for as long as it exists.
+  VLANs needed = the sum, over the ranges that exist at the same time, of their zone counts.
+  The shipped templates (`network.vlans` in `content/ranges/*/template.yaml`): small
+  enterprise 3, Greyspace internet 3, medium enterprise 4, SOC training 5, cloud security 5,
+  red team 5, red vs blue 7, large enterprise 9. For example, 57 VLANs is enough for one
+  class of 12–15 Students on small-enterprise ranges, or about a dozen mixed ranges.
+- **Every pool VLAN must be carried between every range host**, layer 2 only (§3.1). A
+  range's VMs are spread over hosts, so a VLAN missing on one host's ports breaks the ranges
+  that land there.
 - **[DECISION]** The MAC pool slice (`tn_vsphere_mac_pool`, guide 02 §5.3). Range NIC MACs
   come from a slice of VMware's manual MAC range, and **each TrueNorth install on a shared
   vCenter needs its own non-overlapping slice**: two installs on one slice hand out the same
@@ -181,6 +191,11 @@ you pass it every time.
 
 - [ ] Every range host's 25GbE ports are **trunks** carrying `<vlan-vmotion>`,
       `<vlan-uplink>` (if used) and the whole range pool `<pool-start>`–`<pool-end>`.
+      **Every** pool VLAN, tagged, on the ports of **every** range host's range vDS uplinks,
+      layer 2 only. When one is missing, VMs of one range on different hosts cannot reach
+      each other or their gateway (the ARP entry stays `INCOMPLETE`), while VMs on the same
+      host can. Check it after the install: build a range that spreads over hosts, and from a
+      VM on a different host than the range's firewall, ping the zone's gateway.
 - [ ] Management VLAN on the host ports that carry ESXi management.
 - [ ] The inter-switch link carries every VLAN above.
 - [ ] The firewall's trunk carries **only** the routed VLANs: management, out-of-band, AI,
@@ -257,6 +272,26 @@ range VMs install software from at deploy time. It is optional:
   window, not standing egress**: the caches fetch only while the depot's egress NIC is
   connected and switched online, and going online is refused while range VMs exist
   (`install/lab/README.md`, `tn_depot_upstream_online`, `scripts/lab/depot-uplink.sh`).
+- **With a depot, `tn_vsphere_range_uplink_network` must be set**, or nothing reaches it:
+  no software installs in any range, and with the depot ports listed in
+  `tn_range_isolation_exceptions` the isolation check can never certify a range, because
+  those exceptions must connect and cannot. Set it once the uplink port group exists and
+  the depot is built: it is the last step of `install/lab/README.md`, "Ranges reach the
+  depot", and the values are in `docs/deployment/vmware-site-runbook.md`, "Range WAN
+  uplink to the depot".
+
+### 3.4 UniFi
+
+A UniFi switch carries only VLANs that exist as networks in the UniFi controller. Trunking
+the pool therefore means creating **one VLAN-only network per pool VLAN**: Settings →
+Networks → New Virtual Network → **VLAN Only** (no gateway, no DHCP), or the same through
+the controller's API. Switch port profiles left at the default already tag every defined
+network, so nothing else changes on the ports.
+
+The UniFi gateway caps how many networks it holds (64 on the gateway model of one site,
+counting its WANs and the existing LANs). That cap, not the switch, then bounds the pool:
+set `tn_vsphere_vlan_pool` to exactly the VLANs you created (§2.1 for sizing). One site
+created 57 (`100-156`).
 
 ---
 
@@ -476,7 +511,7 @@ password were wrong. The `<first-admin-login>` and `<smoke-login>` below are
 
 | Account | Where | Role / rights | Used by |
 |---|---|---|---|
-| `<svc-truenorth>` (e.g. `svc-truenorth@vsphere.local`) | vCenter | Custom role `TrueNorth-Provision`, assigned at the **datacenter**, propagate on (guide 02 §3.2) | TrueNorth's workers, to build ranges |
+| `<svc-truenorth>` (e.g. `svc-truenorth@vsphere.local`) | vCenter | Custom role `TrueNorth-Provision`, assigned at the **datacenter**, propagate on (guide 02 §3.2). It must include Inventory Service → vSphere Tagging → **Delete vSphere Tag**, or every destroyed range leaves its tag behind (#577) | TrueNorth's workers, to build ranges |
 | `<vcenter-admin>` | vCenter | Administrator | The installer of the day: creating the role, porting golden templates |
 | `TrueNorth Keycloak Bind` (`<bind-dn>`) | AD, service accounts OU | Domain user, read-only, password does not expire (or a rotation plan) | Keycloak's LDAPS federation |
 | `<first-admin-login>` | AD, users OU, in `TN-Platform-Admins` | Named person | The first AD administrator, approved by the local break-glass account after the install |
@@ -517,7 +552,9 @@ Print this page and tick it off with the site's teams before install day.
 
 - [ ] VLAN plan recorded: management, out-of-band, vMotion, (AI), (range uplink), range pool `____–____` (recorded as `tn_vsphere_vlan_pool`; installer default `100-199`)
 - [ ] MAC pool slice chosen (`tn_vsphere_mac_pool`), not overlapping any other TrueNorth install on the same vCenter
+- [ ] Range pool sized to the ranges that will exist at once (§2.1), and `tn_vsphere_vlan_pool` set to exactly the VLANs the switches carry (UniFi: one VLAN-only network each, §3.4)
 - [ ] Range pool trunked to every range host and the ISL; not to the firewall
+- [ ] Cross-host check passed: a VM on a different host than its range's firewall pings its zone gateway (§3.1)
 - [ ] No layer-3 interface on any pool VLAN (switch `show ip interfaces` checked)
 - [ ] MAC learning off on the pool, or per-range-host placement decided
 - [ ] Range vDS created on the range hosts; management port group name recorded
@@ -525,6 +562,7 @@ Print this page and tick it off with the site's teams before install day.
 - [ ] Firewall: TrueNorth → vCenter, ESXi hosts, DCs, (AI node), backup target allowed
 - [ ] Online install: internet flows of §4.3 allowed, or air-gapped transfer kit planned
 - [ ] Depot: built and on the uplink VLAN, or decision recorded: no depot
+- [ ] With a depot: `tn_vsphere_range_uplink_network` set once the depot passes (§3.3)
 
 **DNS, time, certificates**
 
@@ -549,6 +587,7 @@ Print this page and tick it off with the site's teams before install day.
 **Accounts and keys**
 
 - [ ] vCenter service account created; vCenter administrator available on the day
+- [ ] `TrueNorth-Provision` role includes Delete vSphere Tag (guide 02 §3.2)
 - [ ] Backup escrow key pair generated; private half stored offline with two custodians
 - [ ] Vault password chosen and stored with the escrow key's custodians
 - [ ] The two golden-template build passwords in hand from their custodians (real vCenter only)

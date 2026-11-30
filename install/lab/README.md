@@ -405,6 +405,10 @@ floating WAN pass, VyOS address-group), and ranges never get a path to the manag
 network. The provisioner derives that rule from the installer's `TN_DEPOT_URL` and
 `TN_DEPOT_PORTS`; nothing in the worker changed.
 
+Step 4 of the operator steps below, setting `tn_vsphere_range_uplink_network`, is not optional once the
+depot exists: until it is set, no software installs in any range, and the isolation check
+cannot certify a range, because the depot exceptions it requires never connect.
+
 | Where | Setting | Value |
 |---|---|---|
 | vCenter | range uplink port group | `dPG-TN-SVC`, VLAN 32 (**TODO(site)**: not created yet; `--range-pg` / `TN_RANGE_UPLINK_PG` if another name is chosen) |
