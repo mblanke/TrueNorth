@@ -5,19 +5,27 @@
  * own: periods, the drill-down's per-range summary, the rate-card form and its helper.
  * The API prices everything (ADR 0021); nothing here computes a cost.
  */
-import type { CostRow, RateCard, RateCardIn, UsageInterval } from '@core/services/usage-api.service';
+import type { CardRef, CostRow, RateCard, RateCardIn, UsageInterval } from '@core/services/usage-api.service';
 
 export const HOURS_PER_MONTH = 730;
 const HOUR = 3_600_000;
 
-export type PeriodKey = 'month' | 'previous' | 'last7';
+export type PeriodKey = 'month' | 'previous' | 'last7' | 'six';
 export const PERIOD_LABELS: Record<PeriodKey, string> = {
-  month: 'This month', previous: 'Last month', last7: 'Last 7 days',
+  month: 'This month', previous: 'Last month', last7: 'Last 7 days', six: 'Last 6 months',
 };
 
-/** A period as ISO instants: calendar months in the browser's zone, ending now at the latest. */
-export function period(key: PeriodKey, now = new Date()): { from: string; to: string } {
+/** A period as ISO instants: calendar months in the browser's zone, ending now at the latest.
+ *  The last 6 months are this month and the five before it, with the start of each month
+ *  inside the period, where the API splits it month by month. */
+export function period(key: PeriodKey, now = new Date()): { from: string; to: string; monthStarts?: string[] } {
   const startOf = (y: number, m: number) => new Date(y, m, 1, 0, 0, 0, 0);
+  if (key === 'six') {
+    const y = now.getFullYear(), m = now.getMonth();
+    const monthStarts = [4, 3, 2, 1, 0].map(back => startOf(y, m - back))
+      .filter(d => d.getTime() < now.getTime()).map(d => d.toISOString());
+    return { from: startOf(y, m - 5).toISOString(), to: now.toISOString(), monthStarts };
+  }
   if (key === 'previous') {
     return { from: startOf(now.getFullYear(), now.getMonth() - 1).toISOString(), to: startOf(now.getFullYear(), now.getMonth()).toISOString() };
   }
@@ -77,6 +85,8 @@ export interface RangeGroup {
   approx: Part;
   total: number;
   intervals: UsageInterval[];
+  /** The rate cards that priced it, in order: more than one when a price changed during it. */
+  pricedBy: CardRef[];
 }
 
 /** One Student's intervals, one group per range: running, stopped (disk only) and approximate
@@ -110,10 +120,35 @@ export function rangeGroups(intervals: UsageInterval[]): RangeGroup[] {
       approx: part(iv => iv.compute && iv.approximate),
       total: ivs.reduce((s, iv) => s + iv.cost_total, 0),
       intervals: ivs,
+      pricedBy: cardsOf(ivs),
     };
     return g;
   });
   return groups.sort((a, b) => a.start.localeCompare(b.start));
+}
+
+/** The cards in the order they priced the range (its intervals are in time order), each
+ *  named again when the price goes back to it, never twice in a row. */
+function cardsOf(ivs: UsageInterval[]): CardRef[] {
+  const out: CardRef[] = [];
+  const same = (a: CardRef, b: CardRef) => (a.tenant_id ?? '') === (b.tenant_id ?? '') && byInstant(a.effective_from, b.effective_from) === 0;
+  for (const c of ivs.flatMap(iv => iv.priced_by ?? [])) if (!out.length || !same(out[out.length - 1], c)) out.push(c);
+  return out;
+}
+
+/** A sum of figures, in their currency, or 'mixed' when they are in more than one. */
+export function sumCost(items: { cost_total: number; currency: string }[]): { total: number; currency: string } {
+  const currencies = new Set(items.filter(i => i.cost_total && i.currency).map(i => i.currency));
+  return {
+    total: items.reduce((s, i) => s + i.cost_total, 0),
+    currency: currencies.size > 1 || currencies.has('mixed') ? 'mixed' : [...currencies][0] ?? 'CAD',
+  };
+}
+
+/** A card in words: whose it is and when it started, e.g. "platform default from 1 Sep 2026". */
+export function cardLabel(c: CardRef, ownName = 'own rate card'): string {
+  const from = new Date(c.effective_from).toLocaleDateString('en-CA', { day: 'numeric', month: 'short', year: 'numeric' });
+  return `${c.tenant_id ? ownName : 'platform default'} from ${from}`;
 }
 
 function round(n: number): number {

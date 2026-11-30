@@ -3249,6 +3249,40 @@
         "title": "CapacityResult",
         "type": "object"
       },
+      "CardRef": {
+        "description": "A rate card named by whose it is and when it starts.",
+        "properties": {
+          "effective_from": {
+            "format": "date-time",
+            "title": "Effective From",
+            "type": "string"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None: the platform default",
+            "title": "Tenant Id"
+          },
+          "use_default": {
+            "default": false,
+            "description": "A return to the platform default: prices nothing itself",
+            "title": "Use Default",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "effective_from"
+        ],
+        "title": "CardRef",
+        "type": "object"
+      },
       "CertificationCaptureOut": {
         "properties": {
           "deployment_id": {
@@ -6644,9 +6678,32 @@
       },
       "CostReportOut": {
         "properties": {
+          "card_changes": {
+            "description": "Rate cards in the caller's scope that start inside the period",
+            "items": {
+              "$ref": "#/components/schemas/CardRef"
+            },
+            "title": "Card Changes",
+            "type": "array"
+          },
           "group_by": {
             "title": "Group By",
             "type": "string"
+          },
+          "months": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MonthOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The period month by month (with month_start)",
+            "title": "Months"
           },
           "period_from": {
             "format": "date-time",
@@ -6664,6 +6721,18 @@
             },
             "title": "Rows",
             "type": "array"
+          },
+          "students": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Students with any usage in the period (with month_start)",
+            "title": "Students"
           },
           "totals": {
             "$ref": "#/components/schemas/Figures"
@@ -15070,6 +15139,134 @@
           "attempts"
         ],
         "title": "ModuleProgressOut",
+        "type": "object"
+      },
+      "MonthOut": {
+        "properties": {
+          "period_from": {
+            "format": "date-time",
+            "title": "Period From",
+            "type": "string"
+          },
+          "period_to": {
+            "format": "date-time",
+            "title": "Period To",
+            "type": "string"
+          },
+          "students": {
+            "description": "Students with any usage in the month",
+            "title": "Students",
+            "type": "integer"
+          },
+          "tenants": {
+            "description": "Each organisation's cost with a Student behind it",
+            "items": {
+              "$ref": "#/components/schemas/MonthTenant"
+            },
+            "title": "Tenants",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Figures"
+          },
+          "unattributed": {
+            "$ref": "#/components/schemas/Figures",
+            "description": "Ranges with no Student; with tenants, adds up to totals"
+          }
+        },
+        "required": [
+          "period_from",
+          "period_to",
+          "totals",
+          "tenants",
+          "unattributed",
+          "students"
+        ],
+        "title": "MonthOut",
+        "type": "object"
+      },
+      "MonthTenant": {
+        "properties": {
+          "cost_disk": {
+            "title": "Cost Disk",
+            "type": "number"
+          },
+          "cost_ram": {
+            "title": "Cost Ram",
+            "type": "number"
+          },
+          "cost_total": {
+            "title": "Cost Total",
+            "type": "number"
+          },
+          "cost_vcpu": {
+            "title": "Cost Vcpu",
+            "type": "number"
+          },
+          "cost_vm": {
+            "title": "Cost Vm",
+            "type": "number"
+          },
+          "currency": {
+            "description": "Empty: nothing priced; 'mixed': cards in more than one currency",
+            "title": "Currency",
+            "type": "string"
+          },
+          "disk_gb_hours": {
+            "title": "Disk Gb Hours",
+            "type": "number"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "ram_gb_hours": {
+            "title": "Ram Gb Hours",
+            "type": "number"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None: ranges with no organisation",
+            "title": "Tenant Id"
+          },
+          "unpriced_hours": {
+            "description": "Hours with no rate card in force: counted, not costed",
+            "title": "Unpriced Hours",
+            "type": "number"
+          },
+          "vcpu_hours": {
+            "title": "Vcpu Hours",
+            "type": "number"
+          },
+          "vm_hours": {
+            "title": "Vm Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "vcpu_hours",
+          "ram_gb_hours",
+          "disk_gb_hours",
+          "vm_hours",
+          "cost_vcpu",
+          "cost_ram",
+          "cost_disk",
+          "cost_vm",
+          "cost_total",
+          "currency",
+          "unpriced_hours",
+          "tenant_id",
+          "label"
+        ],
+        "title": "MonthTenant",
         "type": "object"
       },
       "MoodleEnrolmentResultsOut": {
@@ -26889,6 +27086,14 @@
           "open": {
             "title": "Open",
             "type": "boolean"
+          },
+          "priced_by": {
+            "description": "The rate cards that priced it: two or more when a card changed inside it",
+            "items": {
+              "$ref": "#/components/schemas/CardRef"
+            },
+            "title": "Priced By",
+            "type": "array"
           },
           "ram_gb": {
             "title": "Ram Gb",
@@ -58310,6 +58515,28 @@
               "description": "Platform administrator: one tenant (default: all)",
               "title": "Tenant Id"
             }
+          },
+          {
+            "description": "Split the period month by month at these instants: the start of each calendar month inside it, in the caller's time zone. With a zone offset, in order, inside the period; at most 24.",
+            "in": "query",
+            "name": "month_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Split the period month by month at these instants: the start of each calendar month inside it, in the caller's time zone. With a zone offset, in order, inside the period; at most 24.",
+              "title": "Month Start"
+            }
           }
         ],
         "responses": {
@@ -58407,6 +58634,28 @@
                 }
               ],
               "title": "Tenant Id"
+            }
+          },
+          {
+            "description": "Split the period month by month at these instants: the start of each calendar month inside it, in the caller's time zone. With a zone offset, in order, inside the period; at most 24.",
+            "in": "query",
+            "name": "month_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Split the period month by month at these instants: the start of each calendar month inside it, in the caller's time zone. With a zone offset, in order, inside the period; at most 24.",
+              "title": "Month Start"
             }
           }
         ],
