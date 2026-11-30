@@ -397,3 +397,22 @@
 - Still waiting on the owner: `approvals.yml`, `journeys` as a required check (#197), #363,
   #480, the UI-literal counter correction on #476.
 - Next: on-site work at the office (rc23 is the published candidate).
+
+## 2026-11-29 (later) — #562 and #563 merged, #564 open (Mac, from home)
+
+- Merged on the owner's word: #562 (the log entry above) and #563 (cancel a scheduled-only
+  rate card, inactive tenants, the disk rate in the list). Main CI and helm-kind green at
+  00304bd3. #559 and #561 are closed.
+- #560 stays open: the merge closed it by mistake and it was reopened. The API half is in
+  (409 for a fresh price for an inactive tenant; ending its price is always allowed). The
+  page half needs the inactive flag on the tenant list, a line in `schemas.py`, whose count
+  is ratcheted (ADR 0003): the owner's call.
+- The #560 rule came from my recommendation in the issue; the owner's merge accepted it.
+- Opened #564: a Cancel link on each scheduled rate card, for an organisation that has a
+  card in force and a later one scheduled. Reviewed, gate run (only this Mac's usual five
+  failures), all web specs pass. Waiting on the owner's word to merge.
+- Not checked: a running app. Kanzo was unreachable; the board is not updated.
+- Still waiting on the owner: `approvals.yml`, `journeys` as a required check (#197), #363,
+  #480, the UI-literal counter correction on #476, the #560 ratchet line.
+- Next: the owner's word on #564; then on-site work at the office (rc23 is the published
+  candidate; main now carries two migrations since rc23).
