@@ -520,3 +520,16 @@
   fails ad-ds without a reboot.
 - Not run on hardware. On site: time from the login drop to dcpromo.log completion (sizes
   `FOREST_AUTH_LOST_SETTLE`), and whether `runtime.bootTime` moves on a guest restart.
+||||||| parent of 941f7aaa (fix(ranges): tenant-scoped lookups in the build-ticket pass; AGENT_LOG (#610))
+
+## 2026-11-30 (evening) — #610: a failed range build ends failed and opens a ticket (Mac)
+
+- Branch `fix/610-failed-build-ticket` off github/main. Worker: a role that failed (or could not
+  run: no guest login, budget spent) or a domain join not `ok` now fails the build, VMs kept
+  (`range_alloc.blocking_failures`). API: `app/range_build_tickets.py` opens one ticket per failed
+  deployment from the periodic range-operation pass (not inside `reconcile`: lock order).
+- Tests: `tests/api/test_range_build_tickets.py`, `..._postgres.py` (ran against a scratch
+  Postgres 16 container), `tests/worker/test_build_outcome_blocking_610.py`.
+- Not run on hardware. Open for the owner: Student lab builds with a failed role now fail and are
+  torn down by lab_sessions (no ticket); "the range" across a rebuild = same name and template.
+- Next: owner review of the PR; merge only on the owner's word.

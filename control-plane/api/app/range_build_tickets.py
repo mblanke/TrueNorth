@@ -99,6 +99,7 @@ def sweep(db: Session, *, now: datetime | None = None, limit: int = SWEEP_LIMIT)
         .all()
     ]
     for start in range(0, len(failed_ids), limit):  # every failed range of the window, a page at a time
+        # tenant-safe: a system pass over every tenant; each range's own tenant_id scopes all that follows.
         page = db.query(Range).filter(Range.id.in_(failed_ids[start : start + limit])).all()
         newest = _newest_ops(db, page)
         seen = _last_seen(db, [op.id for op in newest.values()])
@@ -305,10 +306,14 @@ def succeeded(db: Session, rng: Range, op) -> Ticket | None:
     t = None
     for ticket, failed_op_id in candidates:
         try:
-            failed_op = db.get(RangeOperation, uuid.UUID(failed_op_id))
+            failed_op = (
+                db.query(RangeOperation)
+                .filter(RangeOperation.id == uuid.UUID(failed_op_id), RangeOperation.tenant_id == tid)
+                .first()
+            )
         except ValueError:
             continue
-        if failed_op is not None and failed_op.tenant_id == tid and _later(op, failed_op):
+        if failed_op is not None and _later(op, failed_op):
             t = ticket
             break
     if t is None:
