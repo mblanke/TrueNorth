@@ -1,3 +1,5 @@
+// Author: Marc-Andre Blanke
+// Created: 2026-11-30T00:00:00Z
 import { byCourseNumber, courseNumber } from './course-order';
 
 describe('byCourseNumber', () => {
