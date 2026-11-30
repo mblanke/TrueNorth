@@ -2,7 +2,7 @@
 
 Companion index for the per-template checklists in this directory (`<template>.md`,
 landing in sibling commits of card #478). This README answers, from the course corpus
-alone: which of the eight range templates each course's labs run on, and where a lab
+alone: which range template each course's labs run on, and where a lab
 session starts.
 
 ## Method (how this table was derived)
@@ -40,6 +40,9 @@ All 104 course files in `content/courses/` (the count the schema test asserts,
 | greyspace-internet | 5 | 30 |
 | red-vs-blue | 4 | 24 |
 | **Total** | **97** | **582** |
+
+`colosseum` (added 2026-11-30, from the owner's COLOSSEUM network diagram) has no course yet;
+its checklist is `colosseum.md`.
 
 Held — 7 courses, not listed under any template because their drafts contain no
 `lab_range` (OBSERVED by grep of the seven files for `lab_range`/`template:`, which
