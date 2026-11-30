@@ -322,6 +322,86 @@ describe('RateCardsComponent', () => {
     expect(mine().querySelector('.head .link')).toBeNull();
   });
 
+  it('with a card in force, says a later scheduled card still takes effect and cancels it from its row', async () => {
+    await setup(false);
+    const later = '2099-03-01T00:00:30.123456Z';
+    usage.rateCards.and.returnValue(of([
+      CARD('now', null, '2026-11-15T00:00:00Z'), CARD('own', 't1', '2026-11-01T00:00:00Z'), CARD('later', 't1', later),
+    ]));
+    component.load();
+    fixture.detectChanges();
+    const mine = () => [...el.querySelectorAll('section.panel:not(.hero)')][1];
+    const row = (text: string) => [...mine().querySelectorAll('.row')].find(r => r.textContent!.includes(text))!;
+    expect(row('card own').querySelector('.link')).toBeNull(); // in force: nothing to cancel
+
+    (mine().querySelector('.head .link') as HTMLButtonElement).click(); // return tomorrow
+    fixture.detectChanges();
+    expect(el.querySelector('aside')!.textContent).toContain('still takes effect then');
+    component.form.set(null);
+    fixture.detectChanges();
+
+    (row('card later').querySelector('.link') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const aside = el.querySelector('aside')!.textContent!;
+    expect(aside).toContain('that card never takes effect');
+    expect(aside).not.toContain('still takes effect then');
+    component.save();
+    expect(usage.createRateCard).toHaveBeenCalledWith(jasmine.objectContaining({ use_default: true, tenant_id: 't1', effective_from: later }));
+
+    usage.rateCards.and.returnValue(of([
+      CARD('now', null, '2026-11-15T00:00:00Z'), CARD('own', 't1', '2026-11-01T00:00:00Z'), CARD('later', 't1', later),
+      { ...CARD('back', 't1', later), use_default: true, created_at: '2099-03-02T00:00:00Z' },
+    ]));
+    component.load();
+    fixture.detectChanges();
+    expect(row('card later').querySelector('.chip')!.textContent).toBe('cancelled');
+    expect(row('card later').querySelector('.link')).toBeNull();
+    expect(row('Pays the platform default').querySelector('.link')).toBeNull(); // a return is not cancelled here
+  });
+
+  it('keeps the return form working while its date is empty or half-typed', async () => {
+    await setup(false);
+    usage.rateCards.and.returnValue(of([CARD('now', null, '2026-11-15T00:00:00Z'), CARD('later', 't1', '2099-03-01T00:00:00Z')]));
+    component.load();
+    fixture.detectChanges();
+    component.cancel(component.scopes()[1], component.cards()[1]);
+    component.form()!.effectiveFrom = '';
+    expect(() => fixture.detectChanges()).not.toThrow();
+    component.save();
+    fixture.detectChanges();
+    expect(usage.createRateCard).not.toHaveBeenCalled();
+    expect(el.querySelector('aside .error')!.textContent).toContain('Set when the card takes over');
+  });
+
+  it('lets the platform administrator cancel another organisation\'s card, never a replaced one', async () => {
+    await setup(true);
+    const at = '2099-03-01T00:00:00Z';
+    usage.rateCards.and.returnValue(of([
+      CARD('now', null, '2026-11-15T00:00:00Z'), CARD('first', 't2', at),
+      { ...CARD('second', 't2', at), created_at: '2099-03-02T00:00:00Z' }, // a price added later for the same instant
+    ]));
+    component.load();
+    fixture.detectChanges();
+    const theirs = [...el.querySelectorAll('section.panel:not(.hero)')].find(p => p.textContent!.includes('card first'))!;
+    const row = (text: string) => [...theirs.querySelectorAll('.row')].find(r => r.textContent!.includes(text))!;
+    expect(row('card first').querySelector('.chip')!.textContent).toBe('replaced');
+    expect(row('card first').querySelector('.link')).toBeNull();
+    (row('card second').querySelector('.link') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    component.save();
+    expect(usage.createRateCard).toHaveBeenCalledWith(jasmine.objectContaining({ use_default: true, tenant_id: 't2', effective_from: at }));
+  });
+
+  it('offers no cancel on a scheduled platform default card or to a tenant admin of another organisation', async () => {
+    await setup(false);
+    usage.rateCards.and.returnValue(of([
+      CARD('now', null, '2026-11-15T00:00:00Z'), CARD('next', null, '2099-01-01T00:00:00Z'), CARD('theirs', 't2', '2099-01-01T00:00:00Z'),
+    ]));
+    component.load();
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.row .link').length).toBe(0);
+  });
+
   it('shows a return to the default as such, and offers no second one', async () => {
     await setup(false);
     usage.rateCards.and.returnValue(of([

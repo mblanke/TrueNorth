@@ -181,12 +181,20 @@ export function prefill(cards: RateCard[], scope: string | null, at = new Date()
 
 /** The request body for the form, or why it cannot be sent yet. `allowPast`: the platform
  *  administrator, who alone may add a card that starts in the past (the API enforces it). */
+/** The instant a form sends, as an ISO string: its exact instant while the date field still
+ *  shows it (a Date would drop the microseconds), else the date typed. Null while the field is
+ *  empty or half-typed. */
+export function formInstant(f: RateForm): string | null {
+  if (!f.effectiveFrom) return null;
+  if (f.exactFrom && isoToLocal(f.exactFrom) === f.effectiveFrom) return f.exactFrom;
+  const t = Date.parse(f.effectiveFrom);
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+}
+
 export function rateCardBody(f: RateForm, now = new Date(), allowPast = false): RateCardIn | string {
-  if (!f.effectiveFrom) return 'Set when the card takes over.';
-  const exact = f.exactFrom && isoToLocal(f.exactFrom) === f.effectiveFrom ? f.exactFrom : null;
-  const from = new Date(exact ?? f.effectiveFrom);
-  if (Number.isNaN(from.getTime())) return 'Set when the card takes over.';
-  const effective_from = exact ?? from.toISOString(); // a Date would drop the microseconds
+  const effective_from = formInstant(f);
+  if (!effective_from) return 'Set when the card takes over.';
+  const from = new Date(effective_from);
   if (!allowPast && from.getTime() < now.getTime() - 60_000) return 'A card starts now or later: cost already reported never changes.';
   const scope = { platform_wide: f.platformWide, tenant_id: f.platformWide ? null : f.tenantId ?? null };
   if (f.useDefault) {
