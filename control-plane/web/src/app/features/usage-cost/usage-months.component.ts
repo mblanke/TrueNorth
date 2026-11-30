@@ -4,7 +4,7 @@ import { Component, computed, input } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import type { CardRef, CostMonth, CostReport, Figures } from '@core/services/usage-api.service';
 import type { Tenant } from '@core/models';
-import { money } from './usage-cost.util';
+import { money, sumCost } from './usage-cost.util';
 
 const W = 760, H = 280, LEFT = 56, RIGHT = 12, TOP = 30, BOTTOM = 34;
 const PLOT = H - TOP - BOTTOM;
@@ -26,6 +26,18 @@ export function niceMax(n: number): number {
   if (n <= 0) return 1;
   const p = 10 ** Math.floor(Math.log10(n));
   return ([1, 2, 5, 10].map(k => k * p).find(v => v >= n) ?? 10 * p);
+}
+
+/** Gridlines on round steps up to a niceMax top: 1 → fifths, 2 → halves of one, 5 → ones. */
+export function axisTicks(max: number): number[] {
+  const p = 10 ** Math.floor(Math.log10(max));
+  const lead = Math.round(max / p);
+  const step = (lead === 2 ? 0.5 : lead === 5 ? 1 : 0.2) * p;
+  return Array.from({ length: Math.round(max / step) + 1 }, (_, i) => Math.round(i * step * 1e6) / 1e6);
+}
+
+export function tickLabel(v: number): string {
+  return v >= 1000 ? `${Math.round(v / 100) / 10}k` : `${v}`;
 }
 
 /**
@@ -93,10 +105,10 @@ export function niceMax(n: number): number {
           <tfoot><tr>
             <td>{{ months().length }} months</td>
             @for (c of columns(); track c.key) { <td class="num">{{ columnTotal(c.key) }}</td> }
-            <td class="num">{{ unattributedTotal() ? money(unattributedTotal(), r.totals.currency) : '—' }}</td>
+            <td class="num">{{ unattributed().total ? money(unattributed().total, unattributed().currency) : '—' }}</td>
             <td class="num">{{ money(r.totals.cost_total, r.totals.currency) }}</td>
             <td class="num">{{ r.students ?? '—' }}</td>
-            <td class="num">{{ perStudent(r.totals.cost_total - unattributedTotal(), r.students ?? 0, r.totals.currency) }}</td>
+            <td class="num">{{ perStudent(r.totals.cost_total - unattributed().total, r.students ?? 0, r.totals.currency) }}</td>
           </tr></tfoot>
         </table>
         <p class="small muted foot">Students: each one once in the total row, however many months they used the range.
@@ -157,17 +169,13 @@ export class UsageMonthsComponent {
       .map(([key, s]) => ({ key, label: s.label }));
   });
 
-  readonly unattributedTotal = computed(() => this.months().reduce((s, m) => s + m.unattributed.cost_total, 0));
+  readonly unattributed = computed(() => sumCost(this.months().map(m => m.unattributed)));
 
   private readonly yMax = computed(() => niceMax(Math.max(0, ...this.months().map(m => m.totals.cost_total))));
 
-  readonly ticks = computed(() => {
-    const max = this.yMax();
-    return [0, 0.25, 0.5, 0.75, 1].map(f => ({
-      v: f * max, y: TOP + PLOT - f * PLOT,
-      label: max >= 4000 ? `${Math.round(f * max / 1000)}k` : `${Math.round(f * max)}`,
-    }));
-  });
+  readonly ticks = computed(() => axisTicks(this.yMax()).map(v => ({
+    v, y: TOP + PLOT - v / this.yMax() * PLOT, label: tickLabel(v),
+  })));
 
   private readonly slot = computed(() => (W - LEFT - RIGHT) / Math.max(1, this.months().length));
 
@@ -215,9 +223,8 @@ export class UsageMonthsComponent {
   }
 
   columnTotal(key: string): string {
-    const found = this.months().flatMap(m => m.tenants.filter(t => (t.tenant_id ?? '') === key));
-    const sum = found.reduce((s, t) => s + t.cost_total, 0);
-    return sum ? money(sum, found[0].currency) : '—';
+    const sum = sumCost(this.months().flatMap(m => m.tenants.filter(t => (t.tenant_id ?? '') === key)));
+    return sum.total ? money(sum.total, sum.currency) : '—';
   }
 
   perStudent(cost: number, students: number, currency: string): string {

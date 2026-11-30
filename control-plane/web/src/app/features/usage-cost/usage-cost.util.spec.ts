@@ -2,7 +2,7 @@
 // Created: 2026-11-28T07:00:00Z
 import type { RateCard, RateCardIn, UsageInterval } from '@core/services/usage-api.service';
 import {
-  RateForm, byInstant, cardLabel, diskPerMonth, inForce, isBucket, isoToLocal, nextScheduled, period, prefill, rangeGroups, rateCardBody, suggestRates,
+  RateForm, byInstant, cardLabel, diskPerMonth, inForce, sumCost, isBucket, isoToLocal, nextScheduled, period, prefill, rangeGroups, rateCardBody, suggestRates,
   toHourly, toMonthly,
 } from './usage-cost.util';
 
@@ -42,11 +42,18 @@ describe('usage cost helpers', () => {
   it('names the cards that priced a range, each once and oldest first', () => {
     const def = { effective_from: '2026-06-01T04:00:00Z', tenant_id: null };
     const own = { effective_from: '2026-09-01T04:00:00Z', tenant_id: 't1' };
-    const [g] = rangeGroups([iv({ priced_by: [own] }), iv({ start: '2026-08-30T09:00:00Z', priced_by: [def, own] })]);
-    expect(g.pricedBy).toEqual([def, own]);
+    const [g] = rangeGroups([iv({ start: '2026-08-30T09:00:00Z', priced_by: [def, own] }), iv({ priced_by: [own, def] })]);
+    expect(g.pricedBy).toEqual([def, own, def]); // back on the default: named again, never twice in a row
     expect(cardLabel(def)).toMatch(/^platform default from /);
     expect(cardLabel(own, 'its own rate card')).toMatch(/^its own rate card from /);
     expect(rangeGroups([iv({})])[0].pricedBy).toEqual([]); // an older API: no cards
+  });
+
+  it('sums costs in their currency, and says mixed when there is more than one', () => {
+    expect(sumCost([{ cost_total: 1, currency: 'CAD' }, { cost_total: 2, currency: 'CAD' }])).toEqual({ total: 3, currency: 'CAD' });
+    expect(sumCost([{ cost_total: 1, currency: 'CAD' }, { cost_total: 2, currency: 'USD' }]).currency).toBe('mixed');
+    expect(sumCost([{ cost_total: 1, currency: 'mixed' }]).currency).toBe('mixed');
+    expect(sumCost([{ cost_total: 0, currency: '' }, { cost_total: 2, currency: 'USD' }]).currency).toBe('USD');
   });
 
   it('knows a bucket row from a named one', () => {

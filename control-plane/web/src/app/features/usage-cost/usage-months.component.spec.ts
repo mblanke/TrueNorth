@@ -2,7 +2,7 @@
 // Created: 2026-11-30T03:00:00Z
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import type { CostMonth, CostReport } from '@core/services/usage-api.service';
-import { UsageMonthsComponent, niceMax } from './usage-months.component';
+import { UsageMonthsComponent, axisTicks, niceMax, tickLabel } from './usage-months.component';
 import { money } from './usage-cost.util';
 
 const FIG = {
@@ -94,12 +94,31 @@ describe('UsageMonthsComponent', () => {
     expect(foot).toEqual(['3 months', money(1650), money(1150), money(500), money(3300), '17', money((3300 - 500) / 17)]);
   });
 
+  it('says mixed for a total over months in more than one currency', async () => {
+    const usd = { ...MONTHS[2], tenants: MONTHS[2].tenants.map(t => t.tenant_id === 'ta' ? { ...t, currency: 'USD' } : t) };
+    await setup({ ...REPORT, months: [MONTHS[0], MONTHS[1], usd] });
+    const foot = [...el.querySelectorAll('tfoot td')].map(t => t.textContent!.trim());
+    expect(foot[2]).toContain('mixed'); // Organisation A: CAD, then USD
+    expect(foot[1]).not.toContain('mixed'); // Organisation B: CAD throughout
+  });
+
   it('rounds the axis to 1, 2 or 5 times a power of ten', () => {
     expect(niceMax(0)).toBe(1);
     expect(niceMax(4389)).toBe(5000);
     expect(niceMax(2000)).toBe(2000);
     expect(niceMax(2001)).toBe(5000);
     expect(niceMax(73)).toBe(100);
+  });
+
+  it('puts the gridlines on round steps and labels them as they are', async () => {
+    expect(axisTicks(5000)).toEqual([0, 1000, 2000, 3000, 4000, 5000]);
+    expect(axisTicks(2000)).toEqual([0, 500, 1000, 1500, 2000]);
+    expect(axisTicks(1000)).toEqual([0, 200, 400, 600, 800, 1000]);
+    expect(axisTicks(1)).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1]);
+    expect([0, 500, 1000, 1500, 20000].map(tickLabel)).toEqual(['0', '500', '1k', '1.5k', '20k']);
+    await setup(); // highest month 2,000: lines at 0, 500 ... 2,000, the top line at the plot's top
+    const labels = [...el.querySelectorAll('svg text.ax')].map(t => t.textContent!.trim()).filter(t => /^[\d.]+k?$/.test(t));
+    expect(labels).toEqual(['0', '500', '1k', '1.5k', '2k']);
   });
 
   it('draws nothing for a report not split by month', async () => {

@@ -1447,7 +1447,35 @@ def test_the_cards_that_priced_an_interval_are_each_named_once():
     back = Card(effective_from=T0 + 2 * H, currency="CAD", vcpu=0, ram_gb=0, disk_gb=0, vm=0, use_default=True)
     own = Card(effective_from=T0 + H, currency="CAD", vcpu=5, ram_gb=0, disk_gb=0, vm=0, tenant_id=t)
     book = RateBook.of({None: [base], t: [own, back]})
-    # the default, the tenant's own, then back on the default: the default is named once
-    assert book.cards_used(t, T0, T0 + 4 * H) == [base, own]
-    assert book.cards_used(t, T0 + 3 * H, T0 + 4 * H) == [base]
+    # the default, the tenant's own, then back on the default: named in that order
+    assert book.cards_used(t, T0, T0 + 4 * H) == [base, own, base]
+    assert book.cards_used(t, T0, T0 + H) == [base]  # no change inside
+    # the platform default changes while the tenant's own card is in force: still one card
+    later = _card(T0 + H + H / 2, vcpu=2.0)
+    book = RateBook.of({None: [base, later], t: [own, back]})
+    assert book.cards_used(t, T0 + H, T0 + 2 * H) == [own]
+    assert book.cards_used(t, T0 + 3 * H, T0 + 4 * H) == [later]  # back on the default, which changed
     assert book.cards_used(t, T0, T0) == []
+
+
+def test_a_shared_class_range_split_over_its_roll_call_crosses_a_month_start(client, priced, clock):
+    """A shared range held across a month start: each month equals that month's own report,
+    and each Student on the roll call counts in both months."""
+    w = priced
+    cls = _class(w)
+    _entry(w, cls, w["bob"], T0)
+    _entry(w, cls, w["cat"], T0)
+    _class_range(w, cls, "shared", T0 + H, T0 + 8 * H)
+    w["db"].commit()
+    with acting(real_user(w["db"], UserRole.admin, w["a"])):
+        body = client.get("/usage/cost", params=_months()).json()
+        alone = [
+            client.get("/usage/cost", params={"from": m["period_from"], "to": m["period_to"]}).json()["totals"]
+            for m in body["months"]
+        ]
+    for m, own in zip(body["months"], alone, strict=True):
+        assert m["totals"]["cost_total"] == pytest.approx(own["cost_total"], abs=0.01)
+        assert m["totals"]["vcpu_hours"] == pytest.approx(own["vcpu_hours"])
+    first, second, _ = body["months"]
+    assert first["students"] == 3 and second["students"] == 3  # Ann's lab, Bob and Cat's share
+    assert body["students"] == 3

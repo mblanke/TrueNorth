@@ -50,6 +50,7 @@ type SortCol = 'label' | 'vm' | 'compute' | 'disk' | 'total';
               <div><span>Disk</span><strong>{{ money(r.totals.cost_disk, r.totals.currency) }}</strong></div>
               @if (unattributed(); as u) { <div><span>Unattributed</span><strong>{{ money(u.cost_total, u.currency) }}</strong></div> }
               @if (highest(); as h) { <div><span>Highest Student</span><strong>{{ h.label }} · {{ money(h.cost_total, h.currency) }}</strong></div> }
+              @if (perStudent(); as p) { <div><span>Per Student</span><strong>{{ money(p.cost, p.currency) }}</strong></div> }
               @if (busiest(); as b) { <div><span>Busiest month</span><strong>{{ b.period_from | date:'MMM' }} · {{ money(b.totals.cost_total, b.totals.currency) }}</strong></div> }
               @if (r.totals.unpriced_hours > 0) { <div><span>No rate card</span><strong>{{ hours(r.totals.unpriced_hours) }} unpriced</strong></div> }
             </div>
@@ -287,7 +288,8 @@ export class UsageCostComponent implements OnInit {
   });
   readonly anyApprox = computed(() => this.rows().some(r => r.approximate));
   private readonly byStudent = computed(() => this.report()?.group_by === 'student');
-  readonly studentCount = computed(() => this.byStudent() ? this.rows().filter(r => !isBucket(r)).length : null);
+  readonly studentCount = computed(() => this.byStudent()
+    ? this.report()?.students ?? this.rows().filter(r => !isBucket(r)).length : null);
   readonly unattributed = computed(() => {
     if (!this.byStudent()) return null;
     const un = this.rows().filter(r => r.key.startsWith('unattributed:'));
@@ -295,6 +297,14 @@ export class UsageCostComponent implements OnInit {
   });
   readonly highest = computed(() => this.byStudent()
     ? [...this.rows()].filter(r => !isBucket(r)).sort((a, b) => b.cost_total - a.cost_total)[0] ?? null : null);
+  /** With the period split by month: the cost per Student over it, each Student once,
+   *  unattributed ranges left out. */
+  readonly perStudent = computed(() => {
+    const r = this.report();
+    if (!r?.months?.length || !r.students) return null;
+    const un = r.months.reduce((s, m) => s + m.unattributed.cost_total, 0);
+    return { cost: (r.totals.cost_total - un) / r.students, currency: r.totals.currency };
+  });
   /** With the period split by month: the month that cost the most. */
   readonly busiest = computed(() => {
     const months = this.report()?.months ?? [];

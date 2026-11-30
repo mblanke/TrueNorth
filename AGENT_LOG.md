@@ -416,3 +416,23 @@
   #480, the UI-literal counter correction on #476, the #560 ratchet line.
 - Next: the owner's word on #564; then on-site work at the office (rc23 is the published
   candidate; main now carries two migrations since rc23).
+
+## 2026-11-30 — #566: usage and cost over the last 6 months (Mac, from home)
+
+- Merged on the owner's word: #564 (a Cancel link on each scheduled rate card) and #565
+  (log). Main CI and helm-kind green at 9dabc6df.
+- Filed #566 from the owner's 6-month billing mockups, then built it on the owner's
+  "build 566" (branch `feat/usage-six-months`). The owner said to merge it when green.
+  - API: `month_start` on `/usage/cost` and `/usage/cost.csv`; `months`, `students` and
+    `card_changes` in the report; `priced_by` in the Student drill-down. OpenAPI and the
+    Angular types regenerated.
+  - Page: "Last 6 months", per Student and busiest month in the headline, a cost-per-month
+    chart with rate-card markers, and a per-organisation table.
+  - Adversarial review: nothing blocking. Fixed: the chart's axis labels (also seen on the
+    rendered page), a mixed-currency total, a card named again when the price goes back to
+    it, the headline's per-Student cost, a test of a shared range across a month start.
+- Not checked: a running app against a real API, and Postgres timing at about 150 Students
+  (the review's benchmark of the month split alone: about 1 s for 50k intervals).
+- `tests/api/test_usage_cost.py::test_labs_that_ended_before_the_period_are_not_loaded`
+  failed once in about 15 runs on this Mac and passed alone; not looked into yet.
+- Next: on-site work at the office.

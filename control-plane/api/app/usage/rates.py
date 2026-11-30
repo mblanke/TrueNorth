@@ -133,13 +133,15 @@ class RateBook:
 
     def cards_used(self, tenant_id: uuid.UUID | None, start: datetime, end: datetime) -> list[Card]:
         """The cards that price ``[start, end)``, in order; more than one when a card changes
-        inside it. Empty when no card is in force."""
+        inside it. A card is named again when the price goes back to it (the default, then
+        the tenant's own, then the default), never twice in a row. Empty when no card is in
+        force."""
         if end <= start:
             return []
         out: list[Card] = []
         for a in [start, *self._changes(tenant_id, start, end)]:
             card = self.in_force(tenant_id, a)
-            if card is not None and card not in out:
+            if card is not None and (not out or out[-1] != card):
                 out.append(card)
         return out
 

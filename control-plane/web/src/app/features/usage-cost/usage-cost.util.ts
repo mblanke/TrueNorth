@@ -127,11 +127,22 @@ export function rangeGroups(intervals: UsageInterval[]): RangeGroup[] {
   return groups.sort((a, b) => a.start.localeCompare(b.start));
 }
 
-/** Each card once, oldest first. */
+/** The cards in the order they priced the range (its intervals are in time order), each
+ *  named again when the price goes back to it, never twice in a row. */
 function cardsOf(ivs: UsageInterval[]): CardRef[] {
-  const seen = new Map<string, CardRef>();
-  for (const c of ivs.flatMap(iv => iv.priced_by ?? [])) seen.set(`${c.tenant_id ?? ''}|${c.effective_from}`, c);
-  return [...seen.values()].sort((a, b) => byInstant(a.effective_from, b.effective_from));
+  const out: CardRef[] = [];
+  const same = (a: CardRef, b: CardRef) => (a.tenant_id ?? '') === (b.tenant_id ?? '') && byInstant(a.effective_from, b.effective_from) === 0;
+  for (const c of ivs.flatMap(iv => iv.priced_by ?? [])) if (!out.length || !same(out[out.length - 1], c)) out.push(c);
+  return out;
+}
+
+/** A sum of figures, in their currency, or 'mixed' when they are in more than one. */
+export function sumCost(items: { cost_total: number; currency: string }[]): { total: number; currency: string } {
+  const currencies = new Set(items.filter(i => i.cost_total && i.currency).map(i => i.currency));
+  return {
+    total: items.reduce((s, i) => s + i.cost_total, 0),
+    currency: currencies.size > 1 || currencies.has('mixed') ? 'mixed' : [...currencies][0] ?? 'CAD',
+  };
 }
 
 /** A card in words: whose it is and when it started, e.g. "platform default from 1 Sep 2026". */
