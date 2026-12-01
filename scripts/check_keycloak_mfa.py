@@ -48,6 +48,7 @@ import urllib.request
 CLIENT = "truenorth-web"
 REDIRECT = "http://localhost:4200/"
 PASSWORD = "Check-" + secrets.token_hex(8)
+REFRESH_DELAY = 3  # seconds between a sign-in and its refresh; any delay shows a 0 max age
 
 GROUPS = ["TN-Platform-Admins", "TN-Range-Operators", "TN-Instructors", "TN-Content-Authors",
           "TN-Students", "TN-Observers"]
@@ -305,8 +306,10 @@ def main() -> int:
     c = claims(tok["access_token"])
     check(c.get("acr") == "mfa" and "otp" in (c.get("amr") or []),
           f"(ii) step-up token: acr mfa, amr has otp (amr={c.get('amr')}, acr={c.get('acr')})")
+    time.sleep(REFRESH_DELAY)
     r = claims(realm.refresh(tok["refresh_token"])["access_token"])
-    check(mfa(r), f"(ii) a refreshed token is still MFA (amr={r.get('amr')}, acr={r.get('acr')})")
+    check(r.get("acr") == "mfa" and "otp" in (r.get("amr") or []),
+          f"(ii) a refreshed step-up token keeps acr mfa and amr otp (amr={r.get('amr')}, acr={r.get('acr')})")
 
     # (ii) a later sign-in in a new browser: the OTP form, then amr otp.
     wait_next_window()
@@ -316,6 +319,9 @@ def main() -> int:
     tok2 = s2.tokens()
     c2 = claims(tok2["access_token"])
     check("otp" in (c2.get("amr") or []), f"(ii) OTP sign-in token amr has otp (amr={c2.get('amr')})")
+    # Not at once: the SPA refreshes minutes later. An amr reference whose max age is
+    # 0 (the default) is dropped from any token issued after the sign-in's own second.
+    time.sleep(REFRESH_DELAY)
     r2 = claims(realm.refresh(tok2["refresh_token"])["access_token"])
     check("otp" in (r2.get("amr") or []), f"(ii) its refreshed token keeps amr otp (amr={r2.get('amr')})")
 
@@ -362,6 +368,17 @@ def main() -> int:
     actions = sorted(set(u.get("requiredActions", [])) | {"CONFIGURE_TOTP", "UPDATE_PASSWORD"})
     realm.admin("PUT", f"/users/{inst_id}", {"requiredActions": actions})
     realm.admin("POST", f"/users/{inst_id}/logout")
+    # The sign-out is what takes MFA away from tokens already issued: an amr reference
+    # now lasts 10 h, so a session that survived the reset would still count as MFA.
+    try:
+        realm.refresh(tok2["refresh_token"])
+        refused = False
+    except urllib.error.HTTPError:
+        refused = True
+    check(refused, "(iv) a refresh token from before the reset is refused")
+    v = secrets.token_urlsafe(48)
+    _, url, _ = s2.browser.fetch(realm.auth_url(v))
+    check(not url.startswith(REDIRECT), "(iv) the SSO cookie from before the reset no longer reaches the app")
     s4 = SignIn(realm, instructor)
     check(s4.at_configure_totp, "(iv) after the break-glass reset the next sign-in is sent to CONFIGURE_TOTP")
     if s4.at_configure_totp:
