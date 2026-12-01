@@ -509,3 +509,14 @@
   those installs fail and the range is partial.
 - Next: the SIEM node (OpenSearch + log shippers) needs its own image or deploy-time setup;
   not started.
+||||||| parent of 299715be (fix(provisioning): see a forest promotion through when it takes the guest login)
+
+## 2026-12-01 — forest promotion loses the guest login (Mac, agent worktree)
+
+- Branch `fix/vsphere-forest-auth-lost`, PR opened, not merged. `Install-ADDSForest` converts the
+  local SAM; guest ops then fail with "vix error codes = (1, 0)" until a reboot, so ad-ds timed out
+  on every DC (site, 2026-11-30). Now: a 600 s streak of login faults is taken as that, the guest is
+  rebooted, and ad-ds is ok only when DomainRole is 4 or 5. A settle window cut short by the budget
+  fails ad-ds without a reboot.
+- Not run on hardware. On site: time from the login drop to dcpromo.log completion (sizes
+  `FOREST_AUTH_LOST_SETTLE`), and whether `runtime.bootTime` moves on a guest restart.

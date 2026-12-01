@@ -11,8 +11,17 @@ Administrator with the random per-VM password Sysprep set:
 1. feature roles: grow C: into any space the role's disk floor added, then one
    ``Install-WindowsFeature`` for every feature of the VM's roles; reboot on 3010;
 2. the forest-root DC of each AD domain: ``Install-ADDSForest`` (random DSRM password,
-   never stored), then reboot. A second DC of the same domain is reported ``skipped``:
-   promoting an extra DC is not automated.
+   never stored), then reboot, then a fresh login must find
+   ``Win32_ComputerSystem.DomainRole`` 4 or 5 before ``ad-ds`` is ``ok``. Promotion converts
+   the local SAM, so the session's login (the local Administrator, now the domain's) can
+   stop working for guest operations until the reboot ("vix error codes = (1, 0)"), and the
+   exit 3010 is then never seen: a run of login faults lasting ``FOREST_AUTH_LOST_SETTLE``
+   is taken as that, and the reboot and the DomainRole check decide. That wait, the reboot
+   and the check may run past the role deadline up to ``grace_until`` (the provision
+   budget), and the reboot starts at the latest ``FOREST_REBOOT_GRACE`` before it. When the
+   budget leaves less than the full settle window, the guest is not rebooted (that could cut
+   the promotion off half-way) and ``ad-ds`` fails, saying so. A second DC of the same
+   domain is reported ``skipped``: promoting an extra DC is not automated.
 
 Image roles (SQL Server, ...) were built into the role image the VM was cloned from; they
 need no guest work here, unless that image is not registered yet (render.py then built the
@@ -39,6 +48,14 @@ logger = logging.getLogger(__name__)
 POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 EXIT_REBOOT = 3010  # Windows: success, restart required
 REBOOT_GRACE = 120  # seconds to see VMware Tools drop after a reboot request
+# Seconds of unbroken login faults during Install-ADDSForest before the promotion is taken
+# to own the login and the guest is rebooted. The SAM is converted part-way through the
+# promotion, so this also leaves the rest of it time to finish. Not measured on hardware:
+# kept long, since rebooting too early costs the DC and too late only costs minutes.
+FOREST_AUTH_LOST_SETTLE = 600
+FOREST_REBOOT_GRACE = 900  # kept for the reboot after a promotion and the DomainRole check
+DC_ROLE_BASE = 10  # the check exits 10 + DomainRole, apart from PowerShell's own 0 and 1
+DC_ROLES = frozenset({4, 5})  # backup / primary domain controller
 
 # Grows C: into any space a larger virtual disk added, then installs the features.
 FEATURE_SCRIPT = """$ErrorActionPreference = 'Stop'
@@ -56,6 +73,15 @@ $dsrm = ConvertTo-SecureString '{dsrm}' -AsPlainText -Force
 Install-ADDSForest -DomainName '{domain}' -DomainNetbiosName '{netbios}' -SafeModeAdministratorPassword $dsrm `
   -InstallDns -Force -NoRebootOnCompletion | Out-Null
 exit 3010
+"""
+
+# A DC's first boot can still be starting WMI when the login works: a few tries.
+DC_CHECK_SCRIPT = f"""$ErrorActionPreference = 'Stop'
+for ($i = 0; $i -lt 6; $i++) {{
+  try {{ exit ({DC_ROLE_BASE} + [int](Get-CimInstance Win32_ComputerSystem).DomainRole) }}
+  catch {{ Start-Sleep -Seconds 10 }}
+}}
+exit 1
 """
 
 
@@ -101,20 +127,63 @@ def initial_status(vm_def: dict) -> dict[str, dict]:
     return out
 
 
+def _boot_time(vm):
+    """``vm.runtime.bootTime``, or None when it cannot be read."""
+    try:
+        return getattr(getattr(vm, "runtime", None), "bootTime", None)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def reboot(session: guest.GuestSession, deadline: float) -> None:
-    """Restart the guest OS and wait until guest operations work again."""
+    """Restart the guest OS and wait until guest operations work again. Tools must be seen
+    to drop first (or the VM's boot time to change, where vSphere moves it), or wait_ready
+    could answer for the guest from before the restart; at most ``REBOOT_GRACE``."""
     vm = session.vm
+    before = _boot_time(vm)
+
+    def restarted() -> bool:
+        try:
+            if str(getattr(vm.guest, "toolsRunningStatus", "")) != "guestToolsRunning":
+                return True
+        except Exception:  # noqa: BLE001 — Tools state that cannot be read: not up
+            return True
+        now = _boot_time(vm)
+        return before is not None and now is not None and now != before
+
     vm.RebootGuest()
     grace = min(deadline, session._clock() + REBOOT_GRACE)
-    while session._clock() < grace:  # Tools must drop first, or wait_ready returns at once
-        if str(getattr(vm.guest, "toolsRunningStatus", "")) != "guestToolsRunning":
-            break
+    while session._clock() < grace and not restarted():
         session._sleep(session._poll)
     session.wait_ready(deadline)
 
 
-def install(session: guest.GuestSession, vm_def: dict, deadline: float, reboot_fn=reboot) -> dict[str, dict]:
-    """Run the VM's role installs. Returns ``{role: {"status", "detail"}}`` for every role."""
+def dc_check(session: guest.GuestSession, deadline: float) -> str:
+    """After the promotion's reboot: "" when the guest says it is a domain controller
+    (DomainRole 4 or 5), else why ``ad-ds`` failed."""
+    ok = frozenset(DC_ROLE_BASE + r for r in DC_ROLES)
+    for attempt in range(2):  # once more after a fresh login if the check itself did not answer
+        result, code = session.run(powershell("dc-check", DC_CHECK_SCRIPT, ok), deadline)
+        if result == "ok":
+            return ""
+        if result == "failed" and code is not None and code >= DC_ROLE_BASE:
+            return f"Install-ADDSForest ran but the guest is no domain controller (DomainRole {code - DC_ROLE_BASE})"
+        if attempt == 0:
+            session.wait_ready(deadline)
+    return f"domain controller check {result} (exit {code})"
+
+
+def _faults(session: guest.GuestSession) -> str:
+    """The failed listings of the session's last run, by fault type (never the message)."""
+    seen = getattr(session, "listing_faults", None) or {}
+    return "; listing faults: " + ", ".join(f"{k} x{n}" for k, n in sorted(seen.items())) if seen else ""
+
+
+def install(session: guest.GuestSession, vm_def: dict, deadline: float, reboot_fn=reboot, *,
+            grace_until: float | None = None) -> dict[str, dict]:
+    """Run the VM's role installs. Returns ``{role: {"status", "detail"}}`` for every role.
+    ``grace_until``: how far past ``deadline`` a forest promotion already under way may be
+    seen through (its settle wait, reboot and DomainRole check); never past the budget."""
     status = initial_status(vm_def)
     feats = feature_roles(vm_def)
     if not feats:
@@ -145,11 +214,34 @@ def install(session: guest.GuestSession, vm_def: dict, deadline: float, reboot_f
             step = ["ad-ds"]
             script = FOREST_SCRIPT.format(dsrm=ps_quote(secrets.token_urlsafe(18) + "aA1!"),
                                           domain=ps_quote(domain), netbios=ps_quote(netbios(domain)))
-            result, code = session.run(powershell("ad-forest", script, frozenset({EXIT_REBOOT})), deadline)
-            if result != "ok":
-                return mark("failed", f"Install-ADDSForest {result} (exit {code})", ["ad-ds"])
-            reboot_fn(session, deadline)
-            mark("ok", f"forest {domain} created", ["ad-ds"])
+            limit = max(deadline, grace_until or deadline)
+            result, code = session.run(powershell("ad-forest", script, frozenset({EXIT_REBOOT})), deadline,
+                                       auth_lost_after=FOREST_AUTH_LOST_SETTLE,
+                                       auth_lost_by=limit - FOREST_REBOOT_GRACE, auth_lost_stop=limit)
+            if result not in ("ok", "auth_lost"):
+                return mark("failed", f"Install-ADDSForest {result} (exit {code}{_faults(session)})", ["ad-ds"])
+            if result == "auth_lost" and getattr(session, "auth_lost_for", 0.0) < FOREST_AUTH_LOST_SETTLE:
+                return mark("failed", f"guest login lost during Install-ADDSForest (the promotion converts the local "
+                                      f"SAM), and the provision budget ran out {int(session.auth_lost_for)}s into the "
+                                      f"{FOREST_AUTH_LOST_SETTLE}s settle window: not rebooted, so the promotion is "
+                                      f"not cut off; reboot the guest, then check it is a domain controller",
+                            ["ad-ds"])
+            if result == "auth_lost":
+                logger.info("%s: guest login lost during Install-ADDSForest; rebooting to finish the promotion",
+                            getattr(session.vm, "name", ""))
+                try:
+                    reboot_fn(session, limit)
+                except Exception as exc:  # noqa: BLE001 — named for what it is, then reported on ad-ds
+                    reason = getattr(exc, "msg", None) or str(exc) or type(exc).__name__
+                    return mark("failed", f"guest login lost during Install-ADDSForest (the promotion converts the "
+                                          f"local SAM); after the reboot: {reason}"[:300], ["ad-ds"])
+            else:
+                reboot_fn(session, limit)
+            failure = dc_check(session, limit)
+            if failure:
+                return mark("failed", failure, ["ad-ds"])
+            mark("ok", f"forest {domain} created" + (" (guest login lost during promotion; rebooted)"
+                                                    if result == "auth_lost" else ""), ["ad-ds"])
     except Exception as exc:  # noqa: BLE001 — reported per role, never raised past the VM
         logger.warning("role install on %s failed: %s", getattr(session.vm, "name", ""), guest.redact(str(exc), creds))
         return mark("failed", (getattr(exc, "msg", None) or str(exc) or type(exc).__name__)[:300], step)

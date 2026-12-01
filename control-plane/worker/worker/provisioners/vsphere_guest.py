@@ -36,9 +36,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 try:
-    from pyVmomi import vim
+    from pyVmomi import vim, vmodl
 except ImportError:  # the provisioner reports the missing SDK when it is used
-    vim = None  # type: ignore[assignment]
+    vim = vmodl = None  # type: ignore[assignment]
 
 try:
     import httpx
@@ -306,6 +306,20 @@ class GuestNotReadyError(RuntimeError):
     """Guest operations did not become usable before the deadline."""
 
 
+AUTH_LOST_MIN_FAULTS = 3  # login faults in a row before GuestSession.run may report auth_lost
+AUTH_LOST_MIN_AGE = 60  # seconds a login-fault streak must last before auth_lost, budget or not
+
+
+def login_fault(exc: BaseException) -> bool:
+    """True for the faults vCenter returns when the guest no longer accepts the session's
+    login: ``InvalidGuestLogin``, or the general system error (``vmodl.fault.SystemError``,
+    "vix error codes = (1, 0)") seen while a forest promotion converts the local SAM.
+    Tools down, guest operations unavailable or a lost connection are not login faults."""
+    if vim is None or vmodl is None:
+        return False
+    return isinstance(exc, (vim.fault.InvalidGuestLogin, vmodl.fault.SystemError))
+
+
 class GuestSession:
     """Run programs inside one VM as ``creds`` (blocking pyVmomi; call through a thread)."""
 
@@ -323,6 +337,8 @@ class GuestSession:
         self._sleep = sleep or (lambda s: time.sleep(s))
         self._transfer_host = transfer_host  # the ESXi host that answers a `*` transfer URL
         self._put = put or _https_put
+        self.listing_faults: dict[str, int] = {}  # the last run's failed listings, by fault type
+        self.auth_lost_for = 0.0  # the last run's login-fault streak, when it returned auth_lost
 
     def _auth(self):
         return vim.vm.guest.NamePasswordAuthentication(
@@ -406,19 +422,64 @@ class GuestSession:
         spec = vim.vm.guest.ProcessManager.ProgramSpec(programPath=program, arguments=arguments)
         return self._pm.StartProgramInGuest(vm=self.vm, auth=self._auth(), spec=spec)
 
-    def run(self, cmd: GuestCommand, deadline: float) -> tuple[str, int | None]:
-        """Start ``cmd`` and wait for it: (``ok`` | ``failed`` | ``timeout``, exit code)."""
+    def _guest_up(self) -> bool:
+        """VMware Tools runs and reports guest operations ready: a login fault now is about
+        the login, not about the guest being down."""
+        try:
+            g = getattr(self.vm, "guest", None)
+            return (str(getattr(g, "toolsRunningStatus", "")) == "guestToolsRunning"
+                    and bool(getattr(g, "guestOperationsReady", False)))
+        except Exception:  # noqa: BLE001 — a state that cannot be read is not "up"
+            return False
+
+    def run(self, cmd: GuestCommand, deadline: float, *, auth_lost_after: float | None = None,
+            auth_lost_by: float | None = None, auth_lost_stop: float | None = None) -> tuple[str, int | None]:
+        """Start ``cmd`` and wait for it: (``ok`` | ``failed`` | ``timeout`` | ``auth_lost``,
+        exit code). ``listing_faults`` then counts, by fault type, the listings that failed.
+
+        A failed listing is a transient guest-ops hiccup that the deadline bounds. With
+        ``auth_lost_after`` (seconds), a streak of login faults (``login_fault``, while Tools
+        runs; at least ``AUTH_LOST_MIN_FAULTS``; no listing in between that worked) returns
+        ``("auth_lost", None)`` once it has lasted that long, or at ``auth_lost_by`` (default
+        ``deadline``) if that comes first: the command took the login away (a domain
+        controller promotion converts the local SAM). Short of ``auth_lost_stop`` the streak
+        has lasted at least ``AUTH_LOST_MIN_AGE``; ``auth_lost_for`` then holds how long it lasted, so a caller can
+        tell a full settle window from one the budget cut short. While such a streak runs, the
+        wait goes on past ``deadline`` up to ``auth_lost_by``, and never past ``auth_lost_stop``
+        (then ``auth_lost`` whatever the streak's age). The process is not terminated then; it
+        cannot be, and it is the one doing the work."""
         spec = vim.vm.guest.ProcessManager.ProgramSpec(programPath=cmd.program, arguments=cmd.arguments)
         pid = self._pm.StartProgramInGuest(vm=self.vm, auth=self._auth(), spec=spec)
+        self.listing_faults = {}
+        self.auth_lost_for = 0.0
+        by = deadline if auth_lost_by is None else auth_lost_by
+        lost_since: float | None = None  # first login fault since the last listing that worked
+        faults = 0
         while True:
             try:
                 procs = self._pm.ListProcessesInGuest(vm=self.vm, auth=self._auth(), pids=[pid])
-            except Exception:  # noqa: BLE001 — a transient guest-ops hiccup; the deadline bounds it
+                lost_since, faults = None, 0
+            except Exception as exc:  # noqa: BLE001 — classified below, never re-raised (it may name the login)
                 procs = []
+                kind = type(exc).__name__
+                self.listing_faults[kind] = self.listing_faults.get(kind, 0) + 1
+                if auth_lost_after is not None and login_fault(exc) and self._guest_up():
+                    if lost_since is None:
+                        lost_since = self._clock()
+                        logger.warning("%s: guest login refused while %s runs (%s)",
+                                       getattr(self.vm, "name", ""), cmd.label, kind)
+                    faults += 1
             if procs and procs[0].endTime is not None:
                 code = procs[0].exitCode
                 return ("ok" if code in cmd.ok_codes else "failed"), code
-            if self._clock() >= deadline:
+            now = self._clock()
+            if lost_since is not None and faults >= AUTH_LOST_MIN_FAULTS:
+                age = now - lost_since
+                if (age >= auth_lost_after or (now >= by and age >= AUTH_LOST_MIN_AGE)
+                        or (auth_lost_stop is not None and now >= auth_lost_stop)):
+                    self.auth_lost_for = age
+                    return "auth_lost", None
+            elif now >= deadline:
                 with contextlib.suppress(Exception):
                     self._pm.TerminateProcessInGuest(vm=self.vm, auth=self._auth(), pid=pid)
                 return "timeout", None

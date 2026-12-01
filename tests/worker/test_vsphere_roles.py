@@ -12,10 +12,11 @@ test_vsphere_provision.py, TestWindowsRoles.
 from __future__ import annotations
 
 import base64
+import datetime as dt
 from types import SimpleNamespace
 
 import pytest
-from pyVmomi import vim
+from pyVmomi import vim, vmodl
 from worker.provisioners import vsphere_guest as guest
 from worker.provisioners import vsphere_infra as infra
 from worker.provisioners import vsphere_roles as roles
@@ -42,7 +43,7 @@ class FakeSession:
     def wait_ready(self, deadline):
         self.waits += 1
 
-    def run(self, cmd, deadline):
+    def run(self, cmd, deadline, **kw):
         script = _decode(cmd.arguments)
         self.scripts.append(script)
         if self.fail_on and self.fail_on in script:
@@ -64,15 +65,24 @@ def reboots():
 
 def test_features_install_then_the_forest_root_is_promoted(reboots):
     calls, reboot = reboots
-    s = FakeSession(codes=[3010, 3010])
+    s = FakeSession(codes=[3010, 3010, 15])  # features, forest, DomainRole 5 (PDC) after the reboot
     out = roles.install(s, _dc(ad_forest_root=True), 100, reboot)
     assert out["ad-ds"] == {"status": "ok", "detail": "forest corp.test created"}
     assert out["dns"]["status"] == "ok"
-    feature_script, forest_script = s.scripts
+    feature_script, forest_script, verify_script = s.scripts
     assert "Install-WindowsFeature -Name AD-Domain-Services,DNS,GPMC" in feature_script
     assert "Resize-Partition -DriveLetter C" in feature_script
     assert "Install-ADDSForest -DomainName 'corp.test' -DomainNetbiosName 'CORP'" in forest_script
+    assert "Win32_ComputerSystem" in verify_script and "DomainRole" in verify_script
     assert len(calls) == 2
+
+
+def test_the_forest_is_not_ok_until_the_dc_says_it_is_one(reboots):
+    # Exit 3010 and a reboot are not proof: the machine must report DomainRole 4 or 5.
+    s = FakeSession(codes=[3010, 3010, 13])  # DomainRole 3: still a member server
+    out = roles.install(s, _dc(ad_forest_root=True), 100, reboots[1])
+    assert out["ad-ds"]["status"] == "failed" and "DomainRole 3" in out["ad-ds"]["detail"]
+    assert out["dns"]["status"] == "ok"
 
 
 def test_an_extra_dc_is_skipped_not_ok(reboots):
@@ -145,3 +155,278 @@ def test_disk_grows_only_upward_and_only_for_role_vms():
     assert not any(isinstance(c.device, vim.vm.device.VirtualDisk) for c in plain.deviceChange or [])
     role_vm = infra.hardware_spec({"cores": 2, "memory_mb": 4096, "disk_gb": 100, "roles": ["file"]}, [disk(40)], [])
     assert [c.device.capacityInKB for c in role_vm.deviceChange] == [100 * 1024 * 1024]
+
+
+# --------------------------------------------------------------------------- #
+# Forest promotion that takes the guest login away (seen on hardware 2026-11-30)
+# --------------------------------------------------------------------------- #
+
+
+def _vix_fault():
+    return vmodl.fault.SystemError(msg="A general system error occurred: vix error codes = (1, 0)",
+                                   reason="vix error codes = (1, 0)")
+
+
+class PromotingOps:
+    """vCenter guest operations for a DC being promoted. Install-ADDSForest converts the
+    local SAM: from ``lose_after`` seconds after it starts, every call with the local
+    Administrator login fails with vSphere's general system error until the guest reboots.
+    A reboot takes ``boot`` seconds (or ``boot[n]`` for the n-th). ``role`` is the Win32_ComputerSystem.DomainRole the
+    guest reports after it; the first ``dc_errors`` checks fail in PowerShell (exit 1).
+    ``faults``: optional per-listing schedule while the forest runs (an exception factory,
+    or None for a normal answer)."""
+
+    def __init__(self, clock, *, role=5, lose_after=90.0, auth_lost=True, faults=None, boot=0.0, dc_errors=0):
+        self.processManager = self.authManager = self
+        self.clock = clock
+        self.role, self.lose_after, self.auth_lost, self.boot = role, lose_after, auth_lost, boot
+        self.faults, self.dc_errors = faults, dc_errors
+        self.lost_at: float | None = None
+        self.forest_started: float | None = None
+        self.scripts: list[str] = []
+        self.procs: dict[int, SimpleNamespace] = {}
+        self.terminated: list[int] = []
+        self.reboot_times: list[float] = []
+        self.up_at: float | None = None
+
+    @property
+    def reboots(self):
+        return len(self.reboot_times)
+
+    def lost(self) -> bool:
+        return self.lost_at is not None and self.clock[0] >= self.lost_at
+
+    def _check(self):
+        if self.lost():
+            raise _vix_fault()
+
+    def ValidateCredentialsInGuest(self, vm, auth):  # noqa: N802
+        self._check()
+
+    def StartProgramInGuest(self, vm, auth, spec):  # noqa: N802
+        self._check()
+        script = _decode(spec.arguments)
+        self.scripts.append(script)
+        pid = len(self.scripts)
+        if "Install-ADDSForest" in script:
+            self.forest_started = self.clock[0]
+            if self.auth_lost:
+                self.lost_at = self.clock[0] + self.lose_after
+            self.procs[pid] = SimpleNamespace(endTime=None, exitCode=None)  # never seen to end
+        elif "DomainRole" in script:
+            failing = self.dc_errors > 0
+            self.dc_errors -= 1
+            self.procs[pid] = SimpleNamespace(endTime="t", exitCode=1 if failing else 10 + self.role)
+        else:
+            self.procs[pid] = SimpleNamespace(endTime="t", exitCode=3010)
+        return pid
+
+    def ListProcessesInGuest(self, vm, auth, pids):  # noqa: N802
+        if self.faults is not None and "Install-ADDSForest" in self.scripts[-1]:
+            fault = self.faults.pop(0) if self.faults else None
+            if fault is not None:
+                raise fault()
+        self._check()
+        return [self.procs[p] for p in pids]
+
+    def TerminateProcessInGuest(self, vm, auth, pid):  # noqa: N802
+        self.terminated.append(pid)
+
+
+def _promoting(tools_down_when_lost=False, **kw):
+    clock = [0.0]
+    ops = PromotingOps(clock, **kw)
+    vm = SimpleNamespace(name="dc01", guest=SimpleNamespace(
+        guestOperationsReady=True, toolsRunningStatus="guestToolsRunning",
+        customizationInfo=SimpleNamespace(customizationStatus="TOOLSDEPLOYPKG_SUCCEEDED")))
+
+    def tools(up: bool):
+        vm.guest.toolsRunningStatus = "guestToolsRunning" if up else "guestToolsNotRunning"
+        vm.guest.guestOperationsReady = up
+
+    def reboot_guest():  # the reboot ends the promotion; the login works again once it is up
+        ops.reboot_times.append(clock[0])
+        ops.lost_at = None
+        boot = ops.boot[ops.reboots - 1] if isinstance(ops.boot, tuple) else ops.boot
+        ops.up_at = clock[0] + boot
+        tools(False)
+
+    def sleep(d):
+        clock[0] += d
+        if ops.up_at is not None and clock[0] >= ops.up_at:
+            ops.up_at = None
+            tools(True)
+        elif ops.up_at is None:
+            tools(not (tools_down_when_lost and ops.lost()))
+
+    vm.RebootGuest = reboot_guest
+    s = guest.GuestSession(SimpleNamespace(guestOperationsManager=ops), vm, guest.windows_credentials(),
+                           poll=5, clock=lambda: clock[0], sleep=sleep)
+    return s, ops, clock
+
+
+def test_lost_login_during_promotion_reboots_after_the_settle_window_and_verifies_the_dc():
+    s, ops, clock = _promoting(role=5, boot=240)
+    out = roles.install(s, _dc(ad_forest_root=True), 1800, grace_until=3000)
+    assert out["ad-ds"]["status"] == "ok", out["ad-ds"]
+    assert out["ad-ds"]["detail"].startswith("forest corp.test created")
+    assert out["dns"]["status"] == "ok"
+    assert ops.reboots == 2  # after the features (3010), after the promotion
+    assert ops.reboot_times[1] - (ops.forest_started + ops.lose_after) >= roles.FOREST_AUTH_LOST_SETTLE
+    assert "DomainRole" in ops.scripts[-1]
+    assert ops.terminated == []  # the promotion was never killed
+    assert clock[0] < 1800
+
+
+def test_lost_login_then_a_guest_that_is_no_dc_fails_ad_ds():
+    s, ops, _ = _promoting(role=3, boot=60)
+    out = roles.install(s, _dc(ad_forest_root=True), 1800)
+    assert out["ad-ds"]["status"] == "failed" and "DomainRole 3" in out["ad-ds"]["detail"]
+    assert out["dns"]["status"] == "ok"
+    assert ops.reboots == 2
+
+
+def test_a_late_lost_login_gets_its_settle_and_reboot_inside_the_provision_budget():
+    # The role deadline (1800) comes before the settle window ends; the budget (3000) has room.
+    s, ops, clock = _promoting(role=5, boot=240, lose_after=1200)
+    out = roles.install(s, _dc(ad_forest_root=True), 1800, grace_until=3000)
+    assert out["ad-ds"]["status"] == "ok", out["ad-ds"]
+    assert ops.reboot_times[1] - (ops.forest_started + 1200) >= roles.FOREST_AUTH_LOST_SETTLE
+    assert ops.terminated == [] and clock[0] <= 3000
+
+
+def test_with_no_budget_left_for_the_settle_window_ad_ds_fails_and_the_guest_is_not_rebooted():
+    # The budget binds: the full settle window no longer fits. Rebooting early could cut the
+    # promotion off half-way, so ad-ds is never ok then, and the guest is left as it is.
+    s, ops, clock = _promoting(role=5, boot=120, lose_after=1200)
+    out = roles.install(s, _dc(ad_forest_root=True), 1800, grace_until=1800)
+    assert out["ad-ds"]["status"] == "failed"
+    assert "settle" in out["ad-ds"]["detail"] and "not rebooted" in out["ad-ds"]["detail"]
+    assert ops.reboots == 1 and ops.terminated == [] and clock[0] <= 1800
+
+
+def test_auth_lost_needs_a_streak_of_a_minimum_age_even_when_the_budget_is_spent():
+    cmd = roles.powershell("ad-forest", "Install-ADDSForest", frozenset({3010}))
+    s, ops, clock = _promoting(lose_after=0.0)
+    # auth_lost_by is already behind: three quick faults are still not enough.
+    assert s.run(cmd, 1000, auth_lost_after=600, auth_lost_by=0) == ("auth_lost", None)
+    assert clock[0] >= guest.AUTH_LOST_MIN_AGE
+    assert s.auth_lost_for >= guest.AUTH_LOST_MIN_AGE
+
+
+def test_a_guest_that_does_not_come_back_says_the_promotion_took_the_login():
+    s, ops, _ = _promoting(role=5, boot=(0, 10**6))  # the features' reboot is fine, the DC's is not
+    out = roles.install(s, _dc(ad_forest_root=True), 1800)
+    assert out["ad-ds"]["status"] == "failed"
+    assert "login lost during Install-ADDSForest" in out["ad-ds"]["detail"]
+
+
+def test_a_plain_hang_with_the_login_intact_still_times_out_without_a_reboot():
+    s, ops, _ = _promoting(auth_lost=False)
+    out = roles.install(s, _dc(ad_forest_root=True), 1800)
+    assert out["ad-ds"] == {"status": "failed", "detail": "Install-ADDSForest timeout (exit None)"}
+    assert ops.reboots == 1  # the feature reboot only
+    assert ops.terminated == [2]
+
+
+def test_faults_broken_up_by_good_listings_are_transient_and_named_in_the_timeout():
+    # A login fault every other poll for the whole run: the login still works, so no reboot.
+    s, ops, _ = _promoting(auth_lost=False, faults=[_vix_fault, None] * 1000)
+    out = roles.install(s, _dc(ad_forest_root=True), 1800)
+    assert out["ad-ds"]["status"] == "failed" and "timeout" in out["ad-ds"]["detail"]
+    assert "SystemError" in out["ad-ds"]["detail"]
+    assert ops.reboots == 1
+
+
+def test_faults_that_are_not_about_the_login_never_trigger_a_reboot():
+    s, ops, _ = _promoting(auth_lost=False, faults=[vim.fault.GuestOperationsUnavailable] * 1000)
+    out = roles.install(s, _dc(ad_forest_root=True), 1800)
+    assert out["ad-ds"]["status"] == "failed" and "GuestOperationsUnavailable" in out["ad-ds"]["detail"]
+    assert ops.reboots == 1
+
+
+def test_login_faults_while_tools_is_down_are_not_counted():
+    s, ops, _ = _promoting(tools_down_when_lost=True, lose_after=0.0)
+    out = roles.install(s, _dc(ad_forest_root=True), 1800)
+    assert out["ad-ds"]["status"] == "failed" and "timeout" in out["ad-ds"]["detail"]
+    assert ops.reboots == 1
+
+
+def test_the_dc_check_is_tried_again_once_when_powershell_fails():
+    s, ops, _ = _promoting(role=5, dc_errors=1)
+    out = roles.install(s, _dc(ad_forest_root=True), 1800)
+    assert out["ad-ds"]["status"] == "ok", out["ad-ds"]
+    assert sum("DomainRole" in x for x in ops.scripts) == 2
+
+
+def test_run_reports_auth_lost_only_when_asked_and_only_after_the_settle_window():
+    cmd = roles.powershell("ad-forest", "Install-ADDSForest", frozenset({3010}))
+    s, ops, clock = _promoting(lose_after=0.0)
+    assert s.run(cmd, 1000, auth_lost_after=300) == ("auth_lost", None)
+    assert 300 <= clock[0] < 320 and ops.terminated == []
+    s, ops, _ = _promoting(lose_after=0.0)
+    assert s.run(cmd, 1000) == ("timeout", None)  # every other caller keeps the old behaviour
+
+
+def _reboot_clocked(boot_times):
+    """A FakeSession whose Tools never drops in sight of the poll; ``boot_times(t)`` is the
+    VM's runtime.bootTime at fake time t."""
+    s = FakeSession()
+    clock = [0.0]
+    s._clock = lambda: clock[0]
+    s.vm.runtime = SimpleNamespace(bootTime=boot_times(0.0))
+
+    def sleep(d):
+        clock[0] += d
+        s.vm.runtime.bootTime = boot_times(clock[0])
+
+    s._sleep = sleep
+    s.vm.RebootGuest = lambda: None
+    return s, clock
+
+
+def test_reboot_stops_waiting_for_tools_once_the_boot_time_moves():
+    s, clock = _reboot_clocked(lambda t: "t1" if t >= 30 else "t0")
+    roles.reboot(s, 1000)
+    assert 30 <= clock[0] < roles.REBOOT_GRACE and s.waits == 1
+
+
+def test_a_boot_time_that_never_moves_costs_no_more_than_the_tools_wait():
+    # vSphere sets bootTime at power-on; a guest restart may leave it as it was.
+    when = dt.datetime(2026, 11, 30, tzinfo=dt.UTC)
+    s, clock = _reboot_clocked(lambda t: when)
+    roles.reboot(s, 1000)
+    assert clock[0] == roles.REBOOT_GRACE and s.waits == 1
+
+
+def test_reboot_survives_a_tools_state_that_cannot_be_read():
+    s = FakeSession()
+
+    class Broken:
+        @property
+        def toolsRunningStatus(self):  # noqa: N802
+            raise RuntimeError("vCenter session dropped")
+
+    s.vm.guest = Broken()
+    s.vm.RebootGuest = lambda: None
+    roles.reboot(s, 100)
+    assert s.waits == 1
+
+
+def test_the_budget_end_stops_the_wait_whatever_the_streak_age():
+    cmd = roles.powershell("ad-forest", "Install-ADDSForest", frozenset({3010}))
+    s, ops, clock = _promoting(lose_after=990.0)
+    assert s.run(cmd, 1000, auth_lost_after=600, auth_lost_by=0, auth_lost_stop=1000) == ("auth_lost", None)
+    assert clock[0] <= 1005 and s.auth_lost_for < guest.AUTH_LOST_MIN_AGE
+
+
+def test_a_guest_whose_state_cannot_be_read_counts_as_not_up():
+    s, _, _ = _promoting()
+
+    class Broken:
+        @property
+        def toolsRunningStatus(self):  # noqa: N802
+            raise RuntimeError("vCenter session dropped")
+
+    s.vm.guest = Broken()
+    assert s._guest_up() is False
