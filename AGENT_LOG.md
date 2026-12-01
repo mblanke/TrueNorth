@@ -476,12 +476,12 @@
 - New: `worker/provisioners/vsphere_domain_setup.py` (domain users from accounts declared on the
   forest-root DC, w32tm reliable + LocalClockDispersion 0, DNS query/Analytical logging, forwarder
   to a pfSense gateway, lockout 5/15/15 in the Default Domain Policy); `accounts[].groups`
-  (Linux, API + schema + cloud-init); catalogue `post: [capture_group]`; template `time_source`
+  (Linux, API + schema + cloud-init); catalogue `post: [capture_group]`; node `time_source: true`
   (timesyncd, pfSense ntpd); pfSense logs template rules, unbound `local-zone "." static`, quiet
   block of its own DNS; members reboot before the join when their clock is off the host's
   (RealTimeIsUniversal); Student consoles for a proven domain user go to the joined workstations.
 - small-enterprise template: `student`, `student2` domain users on dc-01, analyst groups,
-  jump-box tools, 3268/3269, `time_source: dc-01`. Site templates are not reloaded (#573): paste
+  jump-box tools, 3268/3269, dc-01 `time_source: true`. Site templates are not reloaded (#573): paste
   the template on TN-MGMT01 by hand; re-run the depot prefetch for the new apt packages.
 - Open / site checks: runbook §7.5. First: lockout 5 may lock the members' local Administrator
   (Windows 11 22H2+); if so, move lockout to a fine-grained password policy before merging.

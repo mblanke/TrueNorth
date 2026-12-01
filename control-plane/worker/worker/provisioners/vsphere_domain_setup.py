@@ -21,8 +21,8 @@ Administrator (``_guest``; the domain's Administrator since the promotion):
    source (``w32tm /reliable:yes``, and ``LocalClockDispersion`` 0: with the default 10 s,
    systemd-timesyncd and ntpd refuse a DC on its own clock for its root distance; members
    follow the domain hierarchy, vsphere_roles.utc_clock; Linux machines and the firewall use
-   ``time_source``); DNS query logging to ``%SystemRoot%\\System32\\dns\\dns.log`` and the DNS
-   Server Analytical log; when the DC's gateway is a pfSense firewall of the range (which
+   the ``time_source`` node); DNS query logging to ``%SystemRoot%\\System32\\dns\\dns.log``
+   and the DNS Server Analytical log; when the DC's gateway is a pfSense firewall of the range (which
    answers for the range only), names outside the domain are forwarded to it with root hints
    off; last, account lockout (``LOCKOUT``), written into the Default Domain Policy itself so
    a policy refresh keeps it, then applied. It reaches the members' local accounts too.

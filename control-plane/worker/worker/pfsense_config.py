@@ -22,7 +22,7 @@ What the config holds:
   leaves the range" blocked and logged (issue #621: ~2.9 M log lines in 19 h on one range).
   Names under the system domain (a ``transparent`` zone) still recurse when the firewall
   holds no data for them; the unlogged WAN rule below drops those quietly.
-* the time servers (``time_servers``: the template's ``time_source``, render.py
+* the time servers (``time_servers``: the ``time_source`` node, render.py
   ``ntp_servers``), when the template names one.
 * rules, per zone interface: DNS to the firewall; the depot (``TN_DEPOT`` on
   ``TN_DEPOT_PORTS``) when there is an uplink and a depot; then the template's

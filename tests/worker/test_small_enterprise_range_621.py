@@ -6,7 +6,7 @@ On 2026-12-01 every lab step of the 20 small-enterprise courses ran on a real ra
 host had no AD, SMB, capture or lint tools, its ``analyst`` could not read the journal or
 auth.log or capture packets, and its clock ran on its own. Held here: the catalogue entries and
 their root step, an account's ``groups`` from the template to cloud-init, the range's
-``time_source`` to cloud-init and the firewall, and that every shipped template still renders
+``time_source`` node to cloud-init and the firewall, and that every shipped template still renders
 and fits its firewall config into guestinfo.
 """
 
@@ -149,13 +149,15 @@ def test_every_vm_but_the_dc_gets_the_dcs_address_as_its_time_source():
     }
 
 
-@pytest.mark.parametrize("source", ["", "nope", "fw"])
-def test_no_time_source_without_one_static_address(source):
-    tpl = {
-        "nodes": [{"id": "a", "os": "ubuntu-2404", "ip": "10.0.0.5"}, {"id": "fw", "os": "pfsense", "count": 2}],
-        "time_source": source,
-    }
-    assert render.time_source(tpl, tpl["nodes"]) == ("", "")
+@pytest.mark.parametrize("marked", [{}, {"fw": "yes"}, {"fw": True}, {"b": True}])
+def test_no_time_source_without_one_static_address(marked):
+    nodes = [
+        {"id": "a", "os": "ubuntu-2404", "ip": "10.0.0.5"},
+        {"id": "fw", "os": "pfsense", "count": 2},
+        {"id": "b", "os": "ubuntu-2404"},
+    ]
+    tpl = {"nodes": [{**n, **({"time_source": marked[n["id"]]} if n["id"] in marked else {})} for n in nodes]}
+    assert render.time_source(tpl["nodes"]) == ("", "")
     assert not any("ntp_servers" in v for v in _rendered(tpl).values())
 
 

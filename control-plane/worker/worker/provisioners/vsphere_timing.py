@@ -28,6 +28,7 @@ RANGE_PHASES = (
     "vms",  # every VM: clone, customize, power on, guest network, Sysprep (side by side)
     "mirrors",  # port-mirroring sessions
     "roles",  # Windows roles, the forest-root domain controller
+    "domain_setup",  # its domain users and settings (vsphere_domain_setup.py)
     "software_and_products",  # depot installs, Exchange / SharePoint / MECM setup starts
     "securityonion",  # so-setup start (it then runs on its own in the guest)
     "verify_accounts",

@@ -949,9 +949,9 @@ Windows reads the hardware clock as UTC (`RealTimeIsUniversal`): the DC from the
 its role install, a member from a reboot before its domain join when its clock is more than
 120 s off its ESXi host's (the flag only takes effect at boot), so it joins in step with the DC.
 vSphere keeps a VM's clock in UTC, and a range in Eastern was 5 h ahead in UTC before this.
-Members follow the domain hierarchy. A template's `time_source: <node id>` points Ubuntu and
-Debian VMs (cloud-init, systemd-timesyncd) and the pfSense firewall (ntpd) at that node;
-small-enterprise names dc-01.
+Members follow the domain hierarchy. A node with `time_source: true` (one static address)
+is the range's clock: Ubuntu and Debian VMs (cloud-init, systemd-timesyncd) and the pfSense
+firewall (ntpd) sync to it; small-enterprise marks dc-01.
 
 The pfSense firewall answers DNS outside its system domain with NXDOMAIN (`local-zone: "."
 static`), blocks its own DNS to the internet without logging it, and logs the template's pass

@@ -11,10 +11,6 @@ description: |
 author: TrueNorth Range
 difficulty: beginner
 vm_count: 6  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
-# The range's clock: Linux machines (cloud-init, systemd-timesyncd) and the firewall's ntpd
-# sync to dc-01, the domain's reliable time source; Windows members follow the domain
-# hierarchy (render.py ``ntp_servers``, provisioners/vsphere_domain_setup.py). Issue #621.
-time_source: dc-01
 
 # Addresses match the standalone runner's mock range (scenario-engine/runner/run.py) and
 # the scenarios written against it; tests/contracts/test_small_enterprise_scenarios.py
@@ -83,6 +79,10 @@ nodes:
     tags: [srv]
     specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
     services: [active_directory, dns]
+    # The range's clock: the jump host (cloud-init, systemd-timesyncd) and the firewall's ntpd
+    # sync to dc-01, the domain's reliable time source; Windows members follow the domain
+    # hierarchy (render.py ``ntp_servers``, provisioners/vsphere_domain_setup.py). Issue #621.
+    time_source: true
 
   # Tags: `user` is the host_tag / src_tag the scenarios aim at; `users` is ransomware-lite's
   # phishing target_group.

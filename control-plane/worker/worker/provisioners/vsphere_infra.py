@@ -533,7 +533,7 @@ def netplan(nics: list[dict], macs: list[str], dns: list[str] | None = None,
 
 def timesyncd_config(vm_def: dict) -> dict | None:
     """cloud-config ``ntp`` for an Ubuntu or Debian VM with ``ntp_servers`` (render.py, the
-    template's ``time_source``): systemd-timesyncd, which those images carry, so first boot
+    ``time_source`` node): systemd-timesyncd, which those images carry, so first boot
     installs nothing (it has no depot proxy yet). Other images keep their own time setup."""
     servers = [str(s) for s in vm_def.get("ntp_servers") or [] if str(s).strip()]
     os_name = str(vm_def.get("os") or vm_def.get("template_name") or "").lower()

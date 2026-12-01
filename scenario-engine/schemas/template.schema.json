@@ -79,6 +79,10 @@
           "verify_ip": {
             "type": "boolean",
             "description": "false: do not hold this VM's guest addresses to VMware Tools at build time (an image deliberately built without Tools); its planned addresses are recorded unverified. Default: the template's verify_ip, else true."
+          },
+          "time_source": {
+            "type": "boolean",
+            "description": "true: this node (one static address, typically the DC) is the range's clock: Ubuntu/Debian machines (systemd-timesyncd) and the pfSense firewall (ntpd) sync to it (issue #621). Windows domain members follow the domain hierarchy."
           }
         }
       }
@@ -89,10 +93,6 @@
     },
     "network": {
       "type": "object"
-    },
-    "time_source": {
-      "type": "string",
-      "description": "The node id whose address the range's Linux machines (systemd-timesyncd) and its pfSense firewall (ntpd) take their time from, typically the domain controller (issue #621). Windows domain members follow the domain hierarchy."
     },
     "accounts": {
       "description": "Accounts TrueNorth sets on the range's machines at deploy (ADR 0012 §12, ADR 0013 §3). The API also checks that each machine is a node id or name, or an asset role, of this template and that a username appears once per machine (control-plane/api/app/range_credentials/accounts.py).",
