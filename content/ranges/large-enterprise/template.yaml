@@ -8,7 +8,7 @@ description: |
   exercises including APT simulations and purple team operations.
 author: TrueNorth Range
 difficulty: advanced
-vm_count: 50  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
+vm_count: 57  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
 
 network:
   vlans:
@@ -32,9 +32,12 @@ network:
       name: ot_scada
       cidr: "10.50.104.0/24"
       description: "Operational technology and industrial control systems"
-      # Air-gapped for now: it belongs behind ot-fw01, reached from fw01 over a transit
-      # network, which the worker does not build yet (issue #235). Until then nothing
-      # routes to it; ot-fw01 holds its gateway only.
+      # Behind ot-fw01 (owner decision 2026-12-01): ot-fw01 holds its gateway and has a
+      # second NIC on corporate_lan, its NATed way out (an OT DMZ conduit). Out of the cell
+      # only DNS to ot-fw01 itself and the depot pass (ot-isolation shuts the rest);
+      # nothing routes in, since fw01 has no route to it (a transit network, issue #235,
+      # would be needed for the jump host to reach OT hosts). `isolated` keeps OT members
+      # out of the domain join.
       isolated: true
     - id: 105
       name: management
@@ -493,7 +496,16 @@ nodes:
     ip: "10.50.104.1"
     specs: { cores: 2, memory_mb: 2048, disk_gb: 20 }
     services: [firewall, ids_passthrough]
-    # The OT gateway only, one NIC: its leg toward fw01 waits on transit networks (issue #235).
+    # NIC 0 on corporate_lan at .254 (fw01 keeps .1): the OT cell's NATed way out through
+    # the edge (worker/pfsense_config.py "upstream"). NIC 1: the cell's gateway.
+    interfaces:
+      - vlan: corporate_lan
+        ip: "10.50.101.254"
+        upstream: true
+      - vlan: ot_scada
+        ip: "10.50.104.1"
+    # The OT cell's gateway, plus a NATed leg on corporate_lan (below); a routed transit
+    # network toward fw01 still waits on issue #235.
 
   # --- AD Forest B (VLAN 106) ---
   - id: dc03
@@ -556,6 +568,8 @@ nodes:
     os: ubuntu-2404
     vlan: cloud_hybrid
     ip: "10.50.107.30"
+    # This zone's isolation probe (see "Isolation probes" below).
+    probe: true
     specs: { cores: 2, memory_mb: 2048, disk_gb: 40 }
     services: [azure_arc_sim, log_analytics_agent]
 
@@ -605,8 +619,111 @@ nodes:
     specs: { cores: 2, memory_mb: 4096, disk_gb: 500 }
     services: [rsyslog, logstash]
 
+  # Isolation probes (range certification S4, ADR 0013 §4). A build must finish in about
+  # 50 minutes and a range with AD roles spends about 31 of them there, so the build's own
+  # isolation probes usually run out of time; isolation is certified by a staff re-probe
+  # after the build (the range's Certification card, "Probe again"), which counts only when
+  # every zone is measured from a `probe: true` node whose accounts are all staff-only.
+  # An existing host serves only if it is single-homed, its accounts are all staff-only
+  # and no course step names it (a course may hand Students its admin login);
+  # cloud_hybrid uses arc01 (a probe's resolver must be its gateway: a domain-joined
+  # Windows host resolves through the DC). network_monitoring is SPAN only
+  # (no addresses): nothing can probe from it. Every other zone gets its own probe;
+  # each tn-probe-<zone> VM is minimal: one staff login, no services, the zone's .240, and
+  # labelled TrueNorth infrastructure, out of scope (its one tag, truenorth-infrastructure,
+  # is one no scenario targets; guest hostname tn-probe-<zone> with - for _).
+  - id: tn-probe-dmz
+    name: TrueNorth Isolation Probe (dmz)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: dmz
+    ip: "10.50.100.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-corporate_lan
+    name: TrueNorth Isolation Probe (corporate_lan)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: corporate_lan
+    ip: "10.50.101.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-server_vlan
+    name: TrueNorth Isolation Probe (server_vlan)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: server_vlan
+    ip: "10.50.102.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-security_vlan
+    name: TrueNorth Isolation Probe (security_vlan)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: security_vlan
+    ip: "10.50.103.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-ot_scada
+    name: TrueNorth Isolation Probe (ot_scada)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: ot_scada
+    ip: "10.50.104.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-management
+    name: TrueNorth Isolation Probe (management)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: management
+    ip: "10.50.105.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-ad_forest_b
+    name: TrueNorth Isolation Probe (ad_forest_b)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: ad_forest_b
+    ip: "10.50.106.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
 resource_totals:
-  total_vms: 54
-  total_cores: 156
-  total_memory_gb: 384
-  total_disk_gb: 7110
+  total_vms: 57
+  total_cores: 149
+  total_memory_gb: 382
+  total_disk_gb: 7574
+
+# Accounts TrueNorth sets at deploy (ADR 0012 §12); every machine not listed keeps its
+# implicit staff login (the built-in Administrator, the Linux build user). Declared here:
+# the isolation probes' login, staff only, so a re-probe from them may certify isolation.
+accounts:
+  - { machine: tn-probe-dmz, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-corporate_lan, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-server_vlan, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-security_vlan, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-ot_scada, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-management, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-ad_forest_b, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: arc01, username: ubuntu, generate: true, role: admin, student_visible: false }

@@ -116,7 +116,8 @@ lab_setup:
   setup: Provision the large-enterprise range from a clean snapshot. Verify jump01 is reachable and the
     assigned Student account can reach the corporate LAN and server VLAN. Confirm dc01, sql01, sql02,
     fw01 and ot-fw01 are up, and that the OT segment is isolated as the template intends - nothing
-    routes to VLAN 104, so no path from jump01 reaches it. Students need only their lab notes.
+    routes to VLAN 104, so no path from jump01 reaches it; ot-fw01 default-denies OT traffic, and its
+    only way out is a NATed link carrying TrueNorth's software depot traffic (platform plumbing). Students need only their lab notes.
 - module: 2
   setup: Reset the range from the same snapshot so sql01 and sql02 show their template versions and
     patch levels. Confirm siem01 is collecting the template's event classes from both database hosts,
@@ -133,7 +134,7 @@ lab_setup:
     Have the approval-lead-time examples ready.
 - module: 4
   setup: Reset from snapshot. Confirm dc01 holds the five operations master roles, sql02 replicates
-    from sql01, and fw01's ot-isolation rule is active with the OT segment isolated - these are the
+    from sql01, and ot-fw01's ot-isolation rule is active with the OT segment isolated - these are the
     observed weaknesses the register entries must cite. Bring the Students' module 1 and module 3
     notes forward; the register is drafted against them.
 - module: 5
@@ -180,7 +181,7 @@ common_faults:
   fault: Register entries state generic risks ('tooling problems') instead of citing an observed
     weakness or a stated assumption.
   remedy: Each entry must quote the observation (dc01 operations master roles, sql01 and sql02
-    replication, the fw01 ot-isolation rule) or the assumption it rests on.
+    replication, the ot-fw01 ot-isolation rule) or the assumption it rests on.
 - module: 4
   fault: Fallback approaches are as ambitious as the primary plan, or the trigger is a feeling rather
     than a measurement with a threshold.

@@ -107,10 +107,10 @@ lab_setup:
   setup: 'Range on the large-enterprise template. Confirm the ids01 mirror is collecting device
     segment traffic and the fw01 rule list is readable from jump01. Values the Student should
     find: fw01 holds interfaces on dmz, corporate_lan, server_vlan, security_vlan, management,
-    ad_forest_b and cloud_hybrid, and none on the device segment; the rule list holds ot-isolation
-    (deny ot_scada to corporate_lan), which fw01 lists but cannot enforce without an interface on
-    that segment; the device segment is isolated with ot-fw01 as its gateway (transit network
-    pending, issue #235).'
+    ad_forest_b and cloud_hybrid, and none on the device segment, so fw01''s rule list names the
+    device segment nowhere (the range''s ot-isolation rule, deny ot_scada to corporate_lan, is
+    built only on ot-fw01); the device segment sits behind ot-fw01, its gateway, whose only
+    other leg is a NATed uplink on corporate_lan, and nothing routes into it.'
 - module: 2
   setup: 'Range on the large-enterprise template. Confirm the fw01 rule list is readable from
     jump01 and the ids01 mirror view of the device segment is collecting.'
@@ -143,8 +143,8 @@ common_faults:
   fault: The confinement of the device segment is attributed to fw01 and its ot-isolation rule
     without checking fw01's interface list.
   remedy: Insist on the interface list beside the rule list; fw01 holds no interface on the device
-    segment, so the confinement evidence is the segment isolation plus ot-fw01 as gateway, with the
-    unenforceable ot-isolation rule as corroboration.
+    segment, so the confinement evidence is ot-fw01 as gateway and its own copy of ot-isolation,
+    with fw01's interface list showing why fw01 cannot be the one enforcing it.
 - module: 2
   fault: Entry points are ranked by intuition and the exposure reason repeats the rank instead of
     justifying it.

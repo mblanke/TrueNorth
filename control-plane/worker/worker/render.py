@@ -253,6 +253,11 @@ def _render_nics(node: dict, vlan_name: str, vid: int, ip: str, vlan_map: dict, 
             nic["port_group"] = info["port_group"]
         if monitor:
             nic["monitor"] = True
+        # A non-edge firewall's way out (`upstream: true`): its WAN, NATed, default route via
+        # that zone's gateway (pfsense_config "upstream"). Only with an address of its own.
+        if (name in by_name and isinstance(by_name[name], dict) and by_name[name].get("upstream")
+                and nic_ip and nic["gateway"]):
+            nic["upstream"] = True
         nics.append(nic)
     return nics
 

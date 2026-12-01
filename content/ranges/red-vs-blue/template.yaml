@@ -1,6 +1,6 @@
 # ═══════════════════════════════════════════════════════════════════════════
 #  TrueNorth Range Template — Red vs Blue Cyber Exercise
-#  40 VMs · 80 vCPU · 160 GB RAM · ~1.1 TB disk
+#  46 VMs · 86 vCPU · 166 GB RAM · ~1.3 TB disk (6 of them 1-vCPU isolation probes)
 #  Designed for 2-node Proxmox cluster (coyote + acme)
 # ═══════════════════════════════════════════════════════════════════════════
 id: red-vs-blue
@@ -11,11 +11,12 @@ description: |
   enterprise network (AD, email, web, DB, SIEM) while Red Team operates
   from an isolated attack enclave. A neutral management zone provides
   scoring, C2 logging, and jump-box access for exercise control.
-  40 VMs split across two Proxmox nodes with six isolated VLANs, plus a
-  port-mirror network that feeds the IDS sensors.
+  46 VMs (six of them small isolation probes) split across two Proxmox
+  nodes with six isolated VLANs, plus a port-mirror network that feeds the
+  IDS sensors.
 author: TrueNorth Range
 difficulty: advanced
-vm_count: 40
+vm_count: 46
 
 inputs:
   range_id: string
@@ -150,7 +151,7 @@ network:
       action: mirror
       description: "Every zone's traffic copied to nids01 and ids01 (vDS port mirroring)"
 
-# ─── NODES (40 VMs) ──────────────────────────────────────────────────
+# ─── NODES (46 VMs) ──────────────────────────────────────────────────
 nodes:
 
   # ════════════════════════════════════════════════════════════════════
@@ -682,13 +683,98 @@ nodes:
     services: [suricata, arkime, pcap_capture]
     description: "Inline IDS sensor — full packet capture with Arkime"
 
+  # Isolation probes (range certification S4, ADR 0013 §4). A build must finish in about
+  # 50 minutes and a range with AD roles spends about 31 of them there, so the build's own
+  # isolation probes usually run out of time; isolation is certified by a staff re-probe
+  # after the build (the range's Certification card, "Probe again"), which counts only when
+  # every zone is measured from a `probe: true` node whose accounts are all staff-only.
+  # An existing host serves only if it is single-homed, its accounts are all staff-only
+  # and no course step names it (a course may hand Students its admin login);
+  # Red Students attack every blue_defend host and work from red_team, blue Students
+  # from blue_team, and courses name the other hosts, so every zone gets its own probe.
+  # network_monitoring is SPAN only (no addresses): nothing can probe from it;
+  # each tn-probe-<zone> VM is minimal: one staff login, no services, the zone's .240, and
+  # labelled TrueNorth infrastructure, out of scope (its one tag, truenorth-infrastructure,
+  # is one no scenario targets; guest hostname tn-probe-<zone> with - for _).
+  - id: tn-probe-management
+    name: TrueNorth Isolation Probe (management)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: management
+    ip: "10.0.0.240"
+    node: coyote
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-corporate_lan
+    name: TrueNorth Isolation Probe (corporate_lan)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: corporate_lan
+    ip: "10.10.0.240"
+    node: acme
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-dmz
+    name: TrueNorth Isolation Probe (dmz)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: dmz
+    ip: "10.20.0.240"
+    node: acme
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-server_vlan
+    name: TrueNorth Isolation Probe (server_vlan)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: server_vlan
+    ip: "10.30.0.240"
+    node: acme
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-blue_team
+    name: TrueNorth Isolation Probe (blue_team)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: blue_team
+    ip: "10.40.0.240"
+    node: coyote
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-red_team
+    name: TrueNorth Isolation Probe (red_team)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: red_team
+    ip: "10.66.0.240"
+    node: coyote
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
 # ─── DEPLOYMENT ───────────────────────────────────────────────────────
 deployment:
   strategy: split_across_nodes
 
   node_assignment:
     coyote:
-      vm_count: 19
+      vm_count: 22
       roles:
         - jump_host           # jump01
         - scoreboard          # score01
@@ -703,11 +789,12 @@ deployment:
         - red_phishing        # red-phish01
         - firewall            # fw01
         - ids_sensor          # ids01
-      total_vcpu: 40
-      total_ram_gb: 84
+        - probe               # tn-probe-management, tn-probe-blue_team, tn-probe-red_team
+      total_vcpu: 43
+      total_ram_gb: 87
 
     acme:
-      vm_count: 21
+      vm_count: 24
       roles:
         - web_server          # web01, web02
         - mail_gateway        # mx01
@@ -724,16 +811,28 @@ deployment:
         - router              # rtr01
         - traffic_generator   # tgen01
         - honeypot            # honey01
-      total_vcpu: 40
-      total_ram_gb: 76
+        - probe               # tn-probe-corporate_lan, tn-probe-dmz, tn-probe-server_vlan
+      total_vcpu: 43
+      total_ram_gb: 79
 
   totals:
-    vms: 40
-    vcpu: 80
-    ram_gb: 160
-    disk_gb: 1092
+    vms: 46
+    vcpu: 86
+    ram_gb: 166
+    disk_gb: 1284
 
 # ─── POLICIES ─────────────────────────────────────────────────────────
 policies:
   egress: restricted
   east_west: segmented_by_vlan
+
+# Accounts TrueNorth sets at deploy (ADR 0012 §12); every machine not listed keeps its
+# implicit staff login (the built-in Administrator, the Linux build user). Declared here:
+# the isolation probes' login, staff only, so a re-probe from them may certify isolation.
+accounts:
+  - { machine: tn-probe-management, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-corporate_lan, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-dmz, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-server_vlan, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-blue_team, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-red_team, username: ubuntu, generate: true, role: admin, student_visible: false }

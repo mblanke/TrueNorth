@@ -850,6 +850,76 @@ def test_the_noise_channel_exclusion_is_stated_with_the_verdict():
     assert "not probed: noise_mgmt" in rec["summary"]
 
 
+def test_dns_is_checked_against_the_zones_own_gateway_resolver():
+    """Owner decision 2026-12-01: the DNS precondition asks the zone's gateway (a pfSense or
+    OPNsense firewall: its resolver runs on every zone interface), for its own name, not a
+    domain controller, so no firewall rule has to open DNS to one."""
+    out = _output()
+    out["vms"].append({"vm_id": "vm-dc", "name": "a1b2c3d4-dc01", "node_id": "dc01", "family": "windows",
+                       "nics": [{"network": "tn-a1b2c3d4-101", "ip": "10.80.0.10"}]})
+    tpl = {"nodes": [{"id": "dc01", "role": "domain_controller", "ad_forest": "corp.range.local"}]}
+    lan, dmz = range_isolation.zones(out)
+    assert range_isolation.range_dns(out, tpl, RID, lan) == ("10.80.0.1", "fw.range.local")
+    assert range_isolation.range_dns(out, tpl, RID, dmz) == ("10.80.1.1", "fw.range.local")
+    assert range_isolation.range_dns(out, tpl, RID) is None  # no zone: no server (the DC is never asked)
+    checks = range_isolation.plan_checks(lan, out["vms"][1], out, range_isolation.settings(),
+                                         range_isolation.range_dns(out, tpl, RID, lan))
+    assert [c.target for c in checks if c.check == "dns_internal"] == ["fw.range.local @ 10.80.0.1"]
+    # A VyOS gateway runs no resolver TrueNorth configures: no DNS precondition in that zone.
+    vyos = _output()
+    vyos["vms"][0] = {**{k: v for k, v in vyos["vms"][0].items() if k != "pfsense"}, "vyos": {}}
+    assert range_isolation.range_dns(vyos, {}, RID, range_isolation.zones(vyos)[0]) is None
+    # A gateway no range machine holds: none either.
+    assert range_isolation.range_dns(out, {}, RID, {**lan, "gateway": "10.80.0.254"}) is None
+    # The template's own isolation block still decides when it names a server.
+    block = {"isolation": {"dns_server": "10.80.0.10", "internal_name": "corp.range.local"}}
+    assert range_isolation.range_dns(out, block, RID, lan) == ("10.80.0.10", "corp.range.local")
+
+
+def _with_mirror(nics: list[dict]) -> dict:
+    out = _output()
+    out["networks"].append({"name": "network_monitoring", "portgroup": "pg-mon", "cidr": "10.70.0.0/24",
+                            "gateway": "10.70.0.1"})
+    for vm, nic in zip(out["vms"], nics, strict=False):
+        vm["nics"] = [*vm["nics"], {"network": "pg-mon", **nic}]
+    return out
+
+
+def test_a_mirror_only_network_is_not_a_zone_and_says_so():
+    """Owner decision 2026-12-01: a port-mirror destination (every NIC on it a sensor's
+    capture NIC, none addressed) is excluded like the RSPAN networks, and the verdict says so."""
+    out = _with_mirror([{"ip": "", "monitor": True}, {"ip": "", "monitor": True}])
+    assert [z["zone"] for z in range_isolation.zones(out)] == ["lan", "dmz"]
+    rec = _run(FakeGuest(), out)
+    assert [z["zone"] for z in rec["zones"]] == ["lan", "dmz"] and rec["verdict"] == "isolated"
+    assert rec["excluded"][0].startswith("network_monitoring (port-mirror destination")
+    assert "not probed: network_monitoring" in rec["summary"]
+
+
+@pytest.mark.parametrize("nics", [
+    [{"ip": "", "monitor": True}, {"ip": "10.70.0.20"}],  # a sensor with an address on it (soc-training)
+    [{"ip": "", "monitor": True}, {"ip": ""}],  # a NIC with no address that is not a capture NIC
+    [{"ip": ""}],  # no address recorded, no monitor flag (an output from before it was recorded)
+    [{"ip": "10.70.0.5", "monitor": True}],  # a capture NIC that holds an address
+    [],  # nothing on it: not positive evidence either
+])
+def test_only_positive_evidence_excludes_a_network(nics):
+    out = _with_mirror(nics)
+    assert "network_monitoring" in [z["zone"] for z in range_isolation.zones(out)]
+    assert not any(e.startswith("network_monitoring") for e in range_isolation.excluded(out))
+
+
+def test_an_address_tools_reports_on_the_mirror_network_makes_it_a_zone_again():
+    """The plan says capture NICs only, but VMware Tools reports an address in its CIDR (root
+    on a sensor gave its capture NIC one): measured, not planned, decides."""
+    out = _with_mirror([{"ip": "", "monitor": True}, {"ip": "", "monitor": True}])
+    out["vms"][0]["guest_ips"] = [*out["vms"][0].get("guest_ips", []), "10.70.0.66"]
+    assert "network_monitoring" in [z["zone"] for z in range_isolation.zones(out)]
+    no_cidr = _with_mirror([{"ip": "", "monitor": True}])
+    no_cidr["networks"][-1]["cidr"] = ""
+    assert "network_monitoring" in [z["zone"] for z in range_isolation.zones(no_cidr)]
+
+
 class _NoDb:
     def __enter__(self):
         return self
