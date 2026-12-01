@@ -2417,12 +2417,16 @@ class VsphereAPIProvisioner(BaseProvisioner):
         return True
 
     def _icmp_echo_sync(self, si, vm_def: dict, vm_id: str, deadline: float) -> dict:
-        """The inbound ICMPv4 echo rule (vsphere_icmp_echo), as the verified Administrator."""
-        password = next(a.password.reveal() for a in vm_def.get("_accounts") or []
-                        if a.username.casefold() == guest.WINDOWS_ADMIN)
-        creds = guest.GuestCredentials("windows", "Administrator", guest.Secret(password))
-        return icmp_echo.allow(guest.GuestSession(si.content, self._vm(si, vm_id), creds, poll=self._guest_poll),
-                               deadline)
+        """The inbound ICMPv4 echo rule (vsphere_icmp_echo), as the verified Administrator.
+        Never raises: a failure is the VM's warning, not the range's error."""
+        try:
+            password = next(a.password.reveal() for a in vm_def.get("_accounts") or []
+                            if a.username.casefold() == guest.WINDOWS_ADMIN)
+            creds = guest.GuestCredentials("windows", "Administrator", guest.Secret(password))
+            session = guest.GuestSession(si.content, self._vm(si, vm_id), creds, poll=self._guest_poll)
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "failed", "detail": f"guest operation failed ({type(exc).__name__})"}
+        return icmp_echo.allow(session, deadline)
 
     async def _verify_accounts(self, si, vm_defs: list[dict], vms_out: list[dict], start: float,
                                warnings: list[str]) -> None:
@@ -3077,12 +3081,17 @@ class VsphereAPIProvisioner(BaseProvisioner):
 
     def _windows_icmp_echo_sync(self, vm_id: str, admin: guest.RangeAccount) -> dict:
         """The inbound ICMPv4 echo rule (vsphere_icmp_echo) on a Windows VM whose Sysprep
-        finished after the build, as its own Administrator. Never raises."""
+        finished after the build, as its own Administrator. A client edition enables that
+        account in its first-logon run-once, which may still be running when Sysprep reports
+        success: wait for the login first, within RECONCILE_TIMEOUT (login and command
+        together, so a reconcile run stays bounded). Never raises."""
         try:
+            deadline = time.monotonic() + icmp_echo.RECONCILE_TIMEOUT
             si = self._soap()
             creds = guest.GuestCredentials("windows", admin.username, admin.password)
             session = guest.GuestSession(si.content, self._vm(si, vm_id), creds, poll=self._guest_poll)
-            return icmp_echo.allow(session, time.monotonic() + icmp_echo.TIMEOUT)
+            session.wait_ready(deadline)
+            return icmp_echo.allow(session, deadline)
         except Exception as exc:  # noqa: BLE001 — recorded on the VM
             return {"status": "failed", "detail": f"guest operation failed ({type(exc).__name__})"}
 

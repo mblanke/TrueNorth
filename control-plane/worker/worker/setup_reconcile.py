@@ -157,6 +157,11 @@ def _merge_ips(output: dict, settled: dict) -> list[str]:
             continue
         reason = change.pop("not_ready", "")
         vm.update(change)
+        if isinstance(change.get("icmp_echo"), dict):  # added after a late Sysprep (vsphere_icmp_echo)
+            from .provisioners import vsphere_icmp_echo
+
+            if note := vsphere_icmp_echo.warning(str(vm.get("name")), change["icmp_echo"]):
+                warnings.append(note)
         if not _readiness_running(vm):
             warnings = [w for w in warnings if not (w.startswith(f"VM {vm.get('name')}: ")
                                                     and any(t in w for t in NOT_YET))]
