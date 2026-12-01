@@ -14,8 +14,10 @@ a Student (``student``)    their own seat (an individual session), or    a sessi
                            ``ranges.student_participation``, the rule    its provisioning
                            of their credentials. Only the machines they  lead before it has
                            are handed accounts on (``student_visible``   been reached (the
-                           and set by the last build): the same          shared range: under
-                           machines on every team                        way only)
+                           and set by the last build; a domain user's:   shared range: under
+                           the domain's joined workstations, not its     way only)
+                           DC, ``account_machines``): the same machines
+                           on every team
 the class's observers      none by default (status grid only). With      the session's window
 (``observer``)             ``CLASS_OBSERVER_CONSOLES`` on: the Students'
                            machines (as above) of a range the session
@@ -146,10 +148,40 @@ def machines(rng: Range, students: set[str] | None = None) -> list[dict[str, Any
 
 
 def student_machines(db: Session, rng: Range) -> set[str]:
-    """The machines a Student is handed accounts on: what their credentials panel lists."""
+    """The machines a Student is handed accounts on: what their credentials panel lists, a
+    domain account's taken where it signs in (``account_machines``)."""
     from ..range_credentials import service as credentials
 
-    return {r.machine for r in credentials.visible_accounts(db, rng, credentials.STUDENT)}
+    return account_machines(rng, [(r.machine, r.username, r.role)
+                                  for r in credentials.visible_accounts(db, rng, credentials.STUDENT)])
+
+
+def account_machines(rng: Range, accounts: list[tuple[str, str, str]]) -> set[str]:
+    """The machines ``accounts`` ((machine, username, role) triples) open a console on. A
+    ``role: user`` account the build proved as a domain user on its machine (that VM's
+    ``domain_setup.users``, worker vsphere_domain_setup.py, #621) opens the domain's joined
+    workstations (``ad_join`` ok, same domain, ``client``: a Windows client edition), not the
+    domain controller and not a member server: a Student signs in to a workstation with it.
+    An admin account keeps its own machine. The DC stays a Student machine only through such
+    an account on it (a lab session's own Administrator). Never raises on odd output."""
+    vms = vms_of(rng)
+    out: set[str] = set()
+    for machine, username, role in accounts:
+        domains: set[str] = set()
+        if role != "admin":
+            for vm in vms:
+                setup = vm.get("domain_setup")
+                users = setup.get("users") if isinstance(setup, dict) else None
+                if (machine_of(vm, rng.id) == machine and isinstance(users, list) and username in users
+                        and isinstance(setup.get("domain"), str) and setup["domain"]):
+                    domains.add(setup["domain"])
+        if not domains:
+            out.add(machine)
+            continue
+        out |= {machine_of(vm, rng.id) for vm in vms
+                if isinstance(join := vm.get("ad_join"), dict) and join.get("status") == "ok"
+                and join.get("client") is True and join.get("domain") in domains}
+    return out
 
 
 def _vm(rng: Range, name: str) -> dict[str, Any]:

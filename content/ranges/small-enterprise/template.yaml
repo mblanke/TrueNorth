@@ -43,12 +43,12 @@ network:
   # (worker/pfsense_config.py). Replies are stateful, so each rule names the side that opens.
   firewall_rules:
     # Domain join and logon (TCP and UDP): DNS 53, Kerberos 88, NTP 123, RPC endpoint
-    # mapper 135, LDAP 389, SMB 445 (SYSVOL, Netlogon), kpasswd 464, LDAPS 636, and the
-    # Windows Server dynamic RPC range 49152-65535.
+    # mapper 135, LDAP 389, SMB 445 (SYSVOL, Netlogon), kpasswd 464, LDAPS 636, the global
+    # catalog 3268 (and over TLS 3269), and the Windows Server dynamic RPC range 49152-65535.
     - name: user-to-srv-ad
       src: user
       dst: srv
-      ports: [53, 88, 123, 135, 389, 445, 464, 636, "49152-65535"]
+      ports: [53, 88, 123, 135, 389, 445, 464, 636, 3268, 3269, "49152-65535"]
       action: allow
       note: "Workstations join the domain, log on and sync time against dc-01"
     - name: mgmt-to-all
@@ -66,7 +66,9 @@ nodes:
     ip: "10.0.1.10"
     tags: [mgmt]
     specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
-    services: [ssh]
+    # ssh is the service; the rest is installed at deploy from the depot (software
+    # catalogue, Ubuntu archive): AD and SMB clients, path and capture tools, a linter.
+    services: [ssh, ldap-utils, smbclient, samba-common-bin, traceroute, tshark, tcpdump, pyflakes]
 
   - id: dc-01
     name: Domain Controller
@@ -77,6 +79,10 @@ nodes:
     tags: [srv]
     specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
     services: [active_directory, dns]
+    # The range's clock: the jump host (cloud-init, systemd-timesyncd) and the firewall's ntpd
+    # sync to dc-01, the domain's reliable time source; Windows members follow the domain
+    # hierarchy (render.py ``ntp_servers``, provisioners/vsphere_domain_setup.py). Issue #621.
+    time_source: true
 
   # Tags: `user` is the host_tag / src_tag the scenarios aim at; `users` is ransomware-lite's
   # phishing target_group.
@@ -129,8 +135,10 @@ policies:
 
 # Accounts TrueNorth sets at deploy (ADR 0012 §12). Passwords are generated once per range
 # and shown, sealed at rest, on the range's Credentials panel and staff-only wiki page.
-# Windows: the built-in Administrator (Sysprep). Linux: cloud-init users; `ubuntu` is the
-# template's install user. The pfSense firewall keeps its appliance config login.
+# Windows: the built-in Administrator (Sysprep); any other account on dc-01 becomes a
+# domain user once the forest is up (provisioners/vsphere_domain_setup.py). Linux:
+# cloud-init users, with any `groups` added; `ubuntu` is the template's install user. The
+# pfSense firewall keeps its appliance config login.
 accounts:
   - { machine: dc-01, username: Administrator, generate: true, role: admin, student_visible: false,
       notes: "Local Administrator; also the first domain admin once AD DS is promoted" }
@@ -139,4 +147,16 @@ accounts:
   - { machine: ws-03, username: Administrator, generate: true, role: admin, student_visible: false }
   - { machine: jump-box, username: ubuntu, generate: true, role: admin, student_visible: false }
   - { machine: jump-box, username: analyst, generate: true, role: user, student_visible: true,
-      notes: "The way in: SSH on the jump host" }
+      groups: [adm, systemd-journal, wireshark],
+      notes: "The way in: SSH on the jump host. Reads the system journal and auth.log, captures packets" }
+  # Domain users (Domain Users, and the TrueNorth Students group whose fine-grained policy
+  # locks an account after 5 bad passwords): the Student's own standard account, and a
+  # second one for exercises that act on another user's account (a lockout, an access denial).
+  # ADR 0022: Student-visible accounts take the site's generic Student login (installer
+  # setting). How one generic login covers two accounts is not decided yet (proposed: the
+  # second is the generic username with "2", same password; owner question on PR #623).
+  # Until the credential service implements ADR 0022, they are generated per range.
+  - { machine: dc-01, username: student, generate: true, role: user, student_visible: true,
+      notes: "Your domain account: sign in to ws-01, ws-02 and ws-03 as RANGE\\student" }
+  - { machine: dc-01, username: student2, generate: true, role: user, student_visible: true,
+      notes: "A second standard domain account (RANGE\\student2), for exercises on another user's account" }

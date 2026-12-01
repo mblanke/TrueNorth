@@ -88,6 +88,7 @@ from . import template_copies, vsphere_products, vsphere_readiness, vsphere_role
 from . import vsphere_credcheck as credcheck
 from . import vsphere_customization as customization
 from . import vsphere_domain_join as domain_join
+from . import vsphere_domain_setup as domain_setup
 from . import vsphere_guest as guest
 from . import vsphere_infra as infra
 from . import vsphere_inventory as inventory
@@ -1912,6 +1913,10 @@ class VsphereAPIProvisioner(BaseProvisioner):
                     async def roles_then_software() -> None:
                         with timed.phase("roles"):
                             await self._install_roles(si, vm_defs, usable, start, errors, warnings)
+                        # The forest-root DCs' domains (users, time, DNS logging, lockout), before
+                        # any member joins (vsphere_domain_setup.py, #621).
+                        with timed.phase("domain_setup"):
+                            await self._setup_domains(si, vm_defs, usable, warnings)
                         # Exchange 2019 / SharePoint (SE, 2019) / MECM images: after every role, so the
                         # range's DC is promoted; their own software runs after the domain join.
                         names = {v["name"] for v in vm_defs if vsphere_products.needs_setup(v)}
@@ -1956,7 +1961,8 @@ class VsphereAPIProvisioner(BaseProvisioner):
             self._soap_si = None
             self._tagger = None
             for vm_def in vm_defs:  # the guest passwords end with this call
-                for key in ("_guest", "_accounts", "_scrub", "_will_set", "_proven", "_sysprep", "_appliance_admin"):
+                for key in ("_guest", "_accounts", "_scrub", "_will_set", "_proven", "_sysprep", "_appliance_admin",
+                            "_domain_users_set"):
                     vm_def.pop(key, None)
 
         built = {v["name"] for v in vms_out}
@@ -2119,7 +2125,8 @@ class VsphereAPIProvisioner(BaseProvisioner):
             kw = {"networks": networks, "rules": rules, "depot_host": depot_host, "depot_ports": self._depot_ports,
                   "hostname": infra.hostname(vm_def)}
             if product := pfsense_config.product_of(vm_def):  # pfSense or OPNsense: a config.xml
-                cfg = vm_def["_pfsense"] = pfsense_config.build_config(vm_def, product=product, **kw)
+                cfg = vm_def["_pfsense"] = pfsense_config.build_config(
+                    vm_def, product=product, time_servers=vm_def.get("ntp_servers"), **kw)
             elif vyos_config.is_vyos(vm_def):  # VyOS: configuration commands through cloud-init
                 cfg = vm_def["_vyos"] = vyos_config.build_config(vm_def, **kw)
             else:
@@ -2345,8 +2352,9 @@ class VsphereAPIProvisioner(BaseProvisioner):
     def _plan_accounts(vm_defs: list[dict], warnings: list[str]) -> None:
         """What this build sets of each VM's declared accounts (ADR 0012).
 
-        Windows: only the built-in Administrator (Sysprep); other accounts are scenario
-        content. Linux: every name useradd accepts (cloud-init). pfSense, OPNsense, VyOS: their
+        Windows: the built-in Administrator (Sysprep); on a forest-root DC, also every other
+        account AD takes, as a domain user (vsphere_domain_setup, #621); elsewhere other
+        accounts are scenario content. Linux: every name useradd accepts (cloud-init). pfSense, OPNsense, VyOS: their
         admin user only (``appliance_admin``, issue #248). ``_will_set`` names what will be
         set (the build reports it as ``accounts_applied`` once verified); the rest is a warning. A Linux VM whose
         cloud-config will carry account hashes is marked ``_scrub`` and given the ephemeral
@@ -2361,7 +2369,8 @@ class VsphereAPIProvisioner(BaseProvisioner):
             names = [a.username for a in accounts]
             family = infra.os_family(vm_def)
             if family == "windows":
-                will = [n for n in names if n.casefold() == guest.WINDOWS_ADMIN]
+                domain_users = {a.username for a in domain_setup.domain_accounts(vm_def)[0]}
+                will = [n for n in names if n.casefold() == guest.WINDOWS_ADMIN or n in domain_users]
             elif family == "linux":
                 skipped = guest.account_users(accounts)[1]
                 will = [n for n in names if n not in skipped]
@@ -2385,8 +2394,8 @@ class VsphereAPIProvisioner(BaseProvisioner):
         vm = self._vm(si, vm_id)
         planned = list(vm_def.get("_will_set") or [])
         session = guest.GuestSession(si.content, vm, vm_def["_guest"], poll=self._guest_poll)
-        result = guest.install(session, guest.linux_commands([], self._apt_proxy) + guest.account_checks(planned),
-                               deadline, guest.linux_cleanup_command())
+        result = guest.install(session, guest.linux_commands([], self._apt_proxy) + [guest.SSHD_DROPINS_READABLE]
+                               + guest.account_checks(planned), deadline, guest.linux_cleanup_command())
         found = guest.accounts_found(result)
         remains = ""
         if any(p["status"] == "not_run" for p in result["packages"]) or (planned and not result["packages"]):
@@ -2416,7 +2425,9 @@ class VsphereAPIProvisioner(BaseProvisioner):
         * Linux (``_scrub``): ``_scrub_sync``, at most VSPHERE_ACCOUNT_SCRUB_TIMEOUT; the
           guestinfo is rewritten without the hashes in every case;
         * Windows with a declared Administrator: a guest-operations login with its password
-          (Sysprep may still be running: up to TN_SOFTWARE_INSTALL_TIMEOUT).
+          (Sysprep may still be running: up to TN_SOFTWARE_INSTALL_TIMEOUT);
+        * a forest-root DC's domain users: those the domain setup proved in the guest
+          (``_domain_users_set``, vsphere_domain_setup: ValidateCredentials).
 
         Anything unverified is not reported (Students never see it) and gets a warning."""
         by_name = {v["name"]: v for v in vm_defs}
@@ -2441,10 +2452,14 @@ class VsphereAPIProvisioner(BaseProvisioner):
                         warnings.append(f"VM {out['name']}: could not remove the range account hashes from its "
                                         f"guestinfo: {self._redact(exc, vm_def)}")
             elif planned and infra.os_family(vm_def) == "windows":
-                async with gate:
-                    if await asyncio.to_thread(self._windows_admin_sync, si, vm_def, out["vm_id"],
-                                               deadline(self._install_timeout)):
-                        verified = planned
+                admins = [n for n in planned if n.casefold() == guest.WINDOWS_ADMIN]
+                if admins:
+                    async with gate:
+                        if await asyncio.to_thread(self._windows_admin_sync, si, vm_def, out["vm_id"],
+                                                   deadline(self._install_timeout)):
+                            verified = list(admins)
+                proven = set(vm_def.get("_domain_users_set") or [])
+                verified += [n for n in planned if n in proven and n not in verified]
             if missing := [n for n in planned if n not in verified]:
                 warnings.append(f"VM {out['name']}: account(s) not verified, recorded as not set: "
                                 f"{', '.join(missing)}")
@@ -2722,6 +2737,56 @@ class VsphereAPIProvisioner(BaseProvisioner):
 
         await asyncio.gather(*(one(o) for o in todo))
 
+    def _domain_setup_sync(self, si, plan, vm_id: str, deadline: float) -> dict:
+        """The domain setup in the DC's guest, then (its time source set) VMware Tools' periodic
+        time sync on the DC: the DC follows its host's clock, the domain follows the DC."""
+        res = domain_setup.run(self._product_session(si, vm_id), plan, deadline)
+        if res["settings"].get("time_source") == "ok":
+            try:
+                spec = vim.vm.ConfigSpec(tools=vim.vm.ToolsConfigInfo(syncTimeWithHost=True))
+                self._wait(self._vm(si, vm_id).ReconfigVM_Task(spec=spec), si)
+                res["settings"]["host_time_sync"] = "ok"
+            except Exception as exc:  # noqa: BLE001 — the domain still has its time source
+                res["settings"]["host_time_sync"] = "failed"
+                res["detail"] = (res["detail"] + f"; VMware Tools time sync not set ({type(exc).__name__})")[:400]
+        return res
+
+    async def _setup_domains(self, si, vm_defs: list[dict], vms_out: list[dict], warnings: list[str]) -> None:
+        """Each forest-root DC whose ``ad-ds`` ended ``ok``: its domain users and settings
+        (vsphere_domain_setup.py), VSPHERE_DOMAIN_SETUP_TIMEOUT each, never past
+        VSPHERE_PROVISION_BUDGET. ``vms[].domain_setup`` records it; anything but ``ok`` is a
+        warning (a user it could not prove is also an unverified account)."""
+        by_name = {v["name"]: v for v in vm_defs}
+
+        async def one(vm_def: dict, out: dict) -> None:
+            state = ((out.get("roles") or {}).get("ad-ds") or {}).get("status")
+            plan, res = None, None
+            if state != "ok":
+                res = domain_setup.skipped(vm_def, f"the forest is not up (ad-ds {state or 'not run'})")
+            else:
+                try:
+                    plan = domain_setup.plan(vm_def, vm_defs)
+                except vsphere_products.PlanError as exc:
+                    res = domain_setup.outcome(None, exc.status, str(exc), domain=str(vm_def.get("ad_domain") or ""))
+            if plan is not None:
+                now = time.monotonic()
+                deadline = min(now + domain_setup.SETUP_TIMEOUT, self._budget_end or float("inf"))
+                if deadline - now < domain_setup.MIN_START:
+                    res = domain_setup.outcome(plan, "skipped", "the provision time budget "
+                                                                "(VSPHERE_PROVISION_BUDGET) is spent")
+                else:
+                    try:
+                        res = await asyncio.to_thread(self._domain_setup_sync, si, plan, out["vm_id"], deadline)
+                    except Exception as exc:  # noqa: BLE001
+                        res = domain_setup.outcome(plan, "failed", self._redact(exc, vm_def))
+            out["domain_setup"] = res
+            vm_def["_domain_users_set"] = list(res.get("users") or [])
+            if res["status"] != "ok":
+                warnings.append(domain_setup.warning(out["name"], res))
+
+        await asyncio.gather(*(one(by_name[o["name"]], o) for o in vms_out
+                               if domain_setup.is_forest_root(by_name.get(o["name"]) or {})))
+
     def _domain_join_sync(self, si, plan, vm_id: str, deadline: float) -> dict:
         return domain_join.join(self._product_session(si, vm_id), plan, deadline)
 
@@ -2783,6 +2848,9 @@ class VsphereAPIProvisioner(BaseProvisioner):
                         except Exception as exc:  # noqa: BLE001
                             res = domain_join.outcome(plan, "failed", self._redact(exc, vm_def, by_name[plan.dc_name]))
             res = res or domain_join.outcome(plan, "failed", "no outcome")
+            # A Windows client (a workstation): where a Student signs in with a domain account
+            # (app/classes/consoles.py account_machines, #621).
+            res["client"] = infra.windows_client(vm_def)
             out["ad_join"] = res
             if res["status"] != "ok":
                 # An error (partial, as a failed role) and a warning: the stored range output

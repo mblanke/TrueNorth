@@ -16,15 +16,25 @@ What the config holds:
   reserved, gateway ``WANGW``) when there is one, then ``lan``, ``opt1``… one per zone,
   each at the zone's gateway address. Without an uplink the first zone takes the ``wan``
   slot (pfSense always has one) with no gateway and no NAT.
-* outbound NAT on WAN (automatic), the DNS resolver on the zone interfaces.
+* outbound NAT on WAN (automatic), the DNS resolver on the zone interfaces. pfSense's unbound
+  gets ``local-zone: "." static`` (its custom options): a name outside the system domain is
+  NXDOMAIN at once instead of a recursion to the internet's root servers, which "nothing
+  leaves the range" blocked and logged (issue #621: ~2.9 M log lines in 19 h on one range).
+  Names under the system domain (a ``transparent`` zone) still recurse when the firewall
+  holds no data for them; the unlogged WAN rule below drops those quietly.
+* the time servers (``time_servers``: the ``time_source`` node, render.py
+  ``ntp_servers``), when the template names one.
 * rules, per zone interface: DNS to the firewall; the depot (``TN_DEPOT`` on
   ``TN_DEPOT_PORTS``) when there is an uplink and a depot; then the template's
   ``firewall_rules`` whose ``src`` is that zone, in template order, or (no rules in the
   template) every zone to every zone. ``dst: "*"`` means every range zone, never the
-  internet. Anything else is pfSense's default deny.
-* two floating rules on WAN, evaluated before everything else: pass out to the depot
-  ports, block out everything else. Whatever the zone rules say, nothing leaves the range
-  but depot traffic.
+  internet. Anything else is pfSense's default deny. The template's rules are logged, pass
+  rules included, so allowed traffic is in the firewall log too (#621); DNS to the
+  firewall and the depot rules are not.
+* three floating rules on WAN, evaluated before everything else: pass out to the depot
+  ports; block, unlogged, the firewall's own DNS out (its resolver must not reach the
+  internet, and its attempts are not worth a log line each); block out everything else,
+  logged. Whatever the zone rules say, nothing leaves the range but depot traffic.
 
 No secrets in the config: the guest keeps the template's users, groups, web GUI
 certificate and SSH settings (the boot script copies them over from the config it
@@ -63,6 +73,9 @@ PRODUCTS = ("pfsense", "opnsense")
 # config it finds in the guest, so a newer or older pfSense template still upgrades cleanly.
 CONFIG_VERSION = "23.3"
 DEPOT_PORTS = (8081, 3142)  # Nexus (Chocolatey feed), apt-cacher-ng
+# pfSense unbound custom options (base64 in config.xml): the range resolver never recurses
+# to the internet. A more specific local zone (the system domain, host overrides) still wins.
+UNBOUND_RANGE_ONLY = 'server:\nlocal-zone: "." static\n'
 # A guestinfo value comfortably under the VMX limits; a range config is a few KiB.
 MAX_GUESTINFO = 60_000
 _ALIAS_RE = re.compile(r"[^A-Za-z0-9_]")
@@ -226,6 +239,7 @@ def build_config(
     domain: str = "range.local",
     hostname: str = "",
     product: str = "pfsense",
+    time_servers: list[str] | None = None,
 ) -> PfsenseConfig:
     """The pfSense (or OPNsense) config.xml for one rendered firewall VM (see the module
     docstring)."""
@@ -246,6 +260,9 @@ def build_config(
     _sub(system, "hostname", hostname or str(vm_def.get("node_id") or vm_def.get("name") or product)[:63])
     _sub(system, "domain", domain)
     _sub(system, "timezone", "Etc/UTC")
+    servers = [str(ipaddress.ip_address(str(s).strip())) for s in time_servers or [] if str(s).strip()]
+    if servers:  # ntpd's sources; none: no pool lookups either
+        _sub(system, "timeservers", " ".join(servers))
     _sub(system, "language", "en_US")
     _sub(system, "already_run_config_wizard")
     _sub(system, "disablenatreflection", "yes")
@@ -281,6 +298,8 @@ def build_config(
     _sub(unbound, "active_interface", ",".join(["lo0"] + [z.key for z in zones]))
     _sub(unbound, "outgoing_interface", ",".join(z.key for z in zones))
     _sub(unbound, "system_domain_local_zone_type", "transparent")
+    if product == "pfsense":  # OPNsense's resolver has no such field; the WAN rule below quiets it
+        _sub(unbound, "custom_options", base64.b64encode(UNBOUND_RANGE_ONLY.encode()).decode())
     _sub(_sub(root, "syslog"), "filterdescriptions", "1")
 
     aliases = _sub(root, "aliases")
@@ -308,6 +327,8 @@ def build_config(
                                         "Depot services the range may use")
             fr.rule("pass", "wan", "TrueNorth: range -> depot only", dst_addr=depot, protocol="tcp",
                     port=depot_port_alias, floating=True, direction="out")
+        fr.rule("block", "wan", "TrueNorth: the firewall's own DNS stays in the range (not logged)",
+                src_net="(self)", protocol="tcp/udp", port="53", floating=True, direction="out")
         fr.rule("block", "wan", "TrueNorth: nothing else leaves the range", floating=True, direction="out",
                 log=True)
 
@@ -354,7 +375,7 @@ def build_config(
             kind = "pass" if action in ("allow", "pass") else "block" if action in ("deny", "block") else "reject"
             descr = f"{name}: {rule.get('note') or rule.get('description') or ''}".strip().rstrip(":")
             for z in srcs:
-                fr.rule(kind, z.key, descr, src_net=z.key, protocol=proto, port=port, **dst_kw)
+                fr.rule(kind, z.key, descr, src_net=z.key, protocol=proto, port=port, log=True, **dst_kw)
     else:
         for z in zones:
             fr.rule("pass", z.key, f"{z.network}: to every range zone", src_net=z.key, dst_addr=all_zones)

@@ -30,6 +30,7 @@ from __future__ import annotations
 import base64
 import logging
 import secrets
+import time
 
 from .. import windows_roles
 from . import vsphere_guest as guest
@@ -40,8 +41,15 @@ POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 EXIT_REBOOT = 3010  # Windows: success, restart required
 REBOOT_GRACE = 120  # seconds to see VMware Tools drop after a reboot request
 
+# The hardware clock (vSphere keeps it in UTC) is read as UTC from the next boot on; Windows
+# otherwise reads it as local time, and a range in Eastern ran 5 h ahead in UTC (#621). The
+# reboot after the features or the forest promotion applies it (vsphere_domain_setup.py).
+RTC_UTC = ("New-ItemProperty -Force -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation' "
+           "-Name RealTimeIsUniversal -PropertyType DWord -Value 1 | Out-Null")
+
 # Grows C: into any space a larger virtual disk added, then installs the features.
 FEATURE_SCRIPT = """$ErrorActionPreference = 'Stop'
+""" + RTC_UTC.replace("{", "{{").replace("}", "}}") + """
 $max = (Get-PartitionSupportedSize -DriveLetter C).SizeMax
 if ((Get-Partition -DriveLetter C).Size -lt $max) {{ Resize-Partition -DriveLetter C -Size $max }}
 $r = Install-WindowsFeature -Name {features} -IncludeManagementTools
@@ -154,6 +162,70 @@ def install(session: guest.GuestSession, vm_def: dict, deadline: float, reboot_f
         logger.warning("role install on %s failed: %s", getattr(session.vm, "name", ""), guest.redact(str(exc), creds))
         return mark("failed", (getattr(exc, "msg", None) or str(exc) or type(exc).__name__)[:300], step)
     return status
+
+
+# Before a domain join (vsphere_domain_join, vsphere_products): the RTC is read as UTC from the
+# next boot on (RTC_UTC), the clock follows the domain hierarchy after the join, and the
+# guest's clock is compared with the worker's. A DC is right from its promotion reboot on, so
+# a member still reading the RTC as local time would join 5 h off it (Kerberos allows 5
+# minutes; #621 review). The flag only takes effect at boot (setting the clock in the same
+# boot would write the RTC back as local time), so a clock that is off means a reboot first.
+CLOCK_REBOOT = 10
+CLOCK_MAX_SKEW = 120  # seconds
+# A Windows 11 clone's first-logon commands (WINDOWS_CLIENT_RUN_ONCE, vsphere_infra) delete the
+# autologon password a moment after the login works: never reboot before they have.
+CLOCK_SCRIPT = (
+    "$ErrorActionPreference = 'Stop'\n"
+    "$winlogon = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'\n"
+    "$until = (Get-Date).AddSeconds(180)\n"
+    "while ((Get-ItemProperty -Path $winlogon -Name DefaultPassword -ErrorAction SilentlyContinue) "
+    "-and (Get-Date) -lt $until) { Start-Sleep -Seconds 5 }\n" + RTC_UTC + "\n"
+    "& w32tm.exe /config /syncfromflags:domhier /update | Out-Null\n"
+    "$skew = [Math]::Abs([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - __EPOCH__)\n"
+    f"if ($skew -gt {CLOCK_MAX_SKEW}) {{ exit {CLOCK_REBOOT} }}\n"
+    "exit 0\n"
+)
+
+
+def clock_command(epoch: int) -> guest.GuestCommand:
+    return powershell("domain-clock", CLOCK_SCRIPT.replace("__EPOCH__", str(int(epoch))),
+                      frozenset({0, CLOCK_REBOOT}))
+
+
+def host_clock(session) -> float:
+    """The UTC time (epoch seconds) of the ESXi host the guest runs on: the clock its hardware
+    clock and its DC (VMware Tools time sync) follow. The worker's own clock when the host
+    cannot be asked."""
+    try:
+        stamp = session.vm.runtime.host.configManager.dateTimeSystem.QueryDateTime()
+        return float(stamp.timestamp())
+    except Exception:  # noqa: BLE001 — no host to ask (a fake, a permission): the worker's clock
+        return time.time()
+
+
+def utc_clock(session: guest.GuestSession, deadline: float, reboot_fn=reboot, now=None) -> str:
+    """Run CLOCK_SCRIPT; when the guest's clock is more than CLOCK_MAX_SKEW off its host's
+    (``host_clock``), reboot once (the RTC is then read as UTC) and check again. "" when the
+    clock is right, else why not. Never raises: the join goes ahead either way and its
+    outcome says so."""
+    clock = now or (lambda: host_clock(session))
+    result, code = "not run", None
+    try:
+        result, code = session.run(clock_command(int(clock())), deadline)
+        if result == "ok" and code == CLOCK_REBOOT:
+            reboot_fn(session, deadline)
+            try:
+                result, code = session.run(clock_command(int(clock())), deadline)
+            except Exception:  # noqa: BLE001 — a reboot slower than REBOOT_GRACE: once more
+                session.wait_ready(deadline)
+                result, code = session.run(clock_command(int(clock())), deadline)
+    except Exception as exc:  # noqa: BLE001 — reported in the join's outcome
+        return f"its clock could not be checked ({type(exc).__name__})"
+    if result == "ok" and code == 0:
+        return ""
+    if result == "ok":
+        return f"its clock is more than {CLOCK_MAX_SKEW}s off its host's after a reboot"
+    return f"its clock could not be checked ({result}, exit {code})"
 
 
 def errors(name: str, status: dict[str, dict]) -> list[str]:

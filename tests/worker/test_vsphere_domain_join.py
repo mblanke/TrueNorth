@@ -235,7 +235,7 @@ def test_join_sets_dns_to_the_dc_joins_with_the_password_from_a_file_reboots_the
         "domain": "corp.range.local",
         "dc": "r-dc01",
     }
-    assert s.labels() == ["role-setup-init", "domain-join", "domain-verify"]
+    assert s.labels() == ["role-setup-init", "domain-clock", "domain-join", "domain-verify"]
     assert reboots == [100]
     assert s.creds.username == "Administrator" and s.creds.password.reveal() == LOCAL_PASSWORD
     assert s.sent[vp.JOIN_SECRET] == DC_PASSWORD.encode()  # by file transfer only
@@ -247,6 +247,81 @@ def test_join_sets_dns_to_the_dc_joins_with_the_password_from_a_file_reboots_the
     assert "$cs.PartOfDomain" in verify and "$domain = 'corp.range.local'" in verify
     assert "Test-ComputerSecureChannel" in verify
     assert all(DC_PASSWORD not in script and LOCAL_PASSWORD not in script for _, script in s.ran)
+
+
+def test_before_the_join_the_rtc_is_read_as_utc_and_the_clock_follows_the_domain():
+    # #621: Windows read vSphere's UTC hardware clock as Eastern local time (5 h ahead in UTC).
+    s = FakeSession({"domain-join": [3010]})
+    reboots: list[float] = []
+    out = dj.join(_session_for(s), _plan(), 100, lambda session, d: reboots.append(d))
+    clock = dict(s.ran)["domain-clock"]
+    assert "-Name RealTimeIsUniversal -PropertyType DWord -Value 1" in clock
+    assert "w32tm.exe /config /syncfromflags:domhier /update" in clock
+    assert "ToUnixTimeSeconds()" in clock and "exit 10" in clock
+    # A Windows 11 clone's first-logon commands delete the autologon password first (#621 review).
+    assert clock.index("-Name DefaultPassword") < clock.index("RealTimeIsUniversal")
+    assert reboots == [100] and out["detail"] == "joined corp.range.local (domain controller r-dc01)"
+
+
+def test_the_clock_is_compared_with_the_guests_esxi_host_not_the_worker():
+    import datetime as dt
+
+    from worker.provisioners import vsphere_roles as roles
+
+    stamp = dt.datetime(2026, 12, 1, 18, 0, tzinfo=dt.UTC)
+    host = SimpleNamespace(configManager=SimpleNamespace(dateTimeSystem=SimpleNamespace(QueryDateTime=lambda: stamp)))
+    session = SimpleNamespace(vm=SimpleNamespace(runtime=SimpleNamespace(host=host)))
+    assert roles.host_clock(session) == stamp.timestamp()
+    s = FakeSession()
+    s.vm = session.vm
+    dj.join(_session_for(s), _plan(), 100, lambda session, d: None)
+    assert f"- {int(stamp.timestamp())})" in dict(s.ran)["domain-clock"]
+    assert roles.host_clock(SimpleNamespace(vm=None)) > stamp.timestamp() - 10**9  # no host: the worker's
+
+
+def test_a_reboot_slower_than_its_grace_is_waited_out_before_the_join():
+    s = FakeSession({"domain-clock": [10, 0], "domain-join": [3010]})
+    calls = {"n": 0}
+    run = s.run
+
+    def flaky(cmd, deadline):
+        if cmd.label == "domain-clock" and calls["n"] == 1:
+            calls["n"] += 1
+            raise RuntimeError("guest is restarting")
+        if cmd.label == "domain-clock":
+            calls["n"] += 1
+        return run(cmd, deadline)
+
+    s.run = flaky
+    out = dj.join(_session_for(s), _plan(), 100, lambda session, d: None)
+    assert out["status"] == "ok" and "clock" not in out["detail"]
+    assert s.labels().count("domain-clock") == 2
+
+
+def test_a_clock_off_the_workers_is_fixed_by_a_reboot_before_the_join():
+    """The DC reads its clock right from its promotion reboot on; a member must too before it
+    joins, or it joins 5 h off the DC (Kerberos allows 5 minutes; review of #621)."""
+    s = FakeSession({"domain-clock": [10, 0], "domain-join": [3010]})
+    reboots: list[str] = []
+    out = dj.join(_session_for(s), _plan(), 100, lambda session, d: reboots.append(s.labels()[-1]))
+    assert s.labels() == ["role-setup-init", "domain-clock", "domain-clock", "domain-join", "domain-verify"]
+    assert reboots == ["domain-clock", "domain-join"]  # once for the clock, once for the join
+    assert out["status"] == "ok" and "clock" not in out["detail"]
+
+
+@pytest.mark.parametrize(
+    ("codes", "raise_on", "text"),
+    [
+        ({"domain-clock": [10]}, "", "more than 120s off its host's after a reboot"),
+        ({"domain-clock": [7]}, "", "could not be checked (failed, exit 7)"),
+        ({}, "domain-clock", "could not be checked (RuntimeError)"),
+    ],
+)
+def test_a_clock_that_stays_off_does_not_stop_the_join(codes, raise_on, text):
+    s = FakeSession(codes, raise_on=raise_on)
+    out = dj.join(_session_for(s), _plan(), 100, lambda session, d: None)
+    assert out["status"] == "ok" and text in out["detail"]
+    assert "domain-join" in s.labels() and DC_PASSWORD not in out["detail"]
 
 
 def test_an_already_joined_vm_is_not_rebooted_but_still_verified():

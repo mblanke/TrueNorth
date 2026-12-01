@@ -256,11 +256,22 @@ def test_a_wrong_marker_fails(code, text):
     assert out["status"] == "failed" and text in out["detail"]
 
 
+def test_a_staged_image_whose_clock_is_off_reboots_before_it_joins():
+    """#621 review: the DC reads its clock right from its promotion reboot on; a product image
+    must too before its join, or it joins 5 h off the DC."""
+    s = FakeSession({"domain-clock": [10, 0], "domain-join": [3010]})
+    reboots = []
+    assert vp.prepare(_session_for(s), _plan(), 100, lambda session, d: reboots.append(s.labels()[-1])) is None
+    assert s.labels() == ["role-staged", "role-setup-init", "domain-clock", "domain-clock", "domain-join"]
+    assert reboots == ["domain-clock", "domain-join"]
+
+
 def test_staged_image_joins_the_domain_as_local_admin_reading_the_password_from_a_file():
     s = FakeSession({"domain-join": [3010]})
     reboots = []
     assert vp.prepare(_session_for(s), _plan(), 100, lambda session, d: reboots.append(d)) is None
-    assert s.labels() == ["role-staged", "role-setup-init", "domain-join"]  # pending-reboot is run()'s
+    # pending-reboot is run()'s; the clock is checked first so the join is in step with the DC (#621)
+    assert s.labels() == ["role-staged", "role-setup-init", "domain-clock", "domain-join"]
     assert reboots == [100]  # the join's 3010
     assert s.creds.username == "Administrator" and s.creds.password.reveal() == LOCAL_PASSWORD
     # The domain password is delivered by file transfer, never on a command line.
