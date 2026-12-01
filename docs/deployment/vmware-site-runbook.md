@@ -517,7 +517,7 @@ Use soc-training, or a small PO range. Check:
       addressed zone: an existing host only if it is single-homed, all its accounts are
       staff-only and no course step names it (a course may hand Students its admin login;
       `tests/contracts/test_template_isolation_probes.py`), else a `tn-probe-<zone>` VM
-      (ubuntu-2404, 1 vCPU, 1 GB, no services, no tags, one staff-only `ubuntu` login, the
+      (ubuntu-2404, 1 vCPU, 1 GB, no services, tag `truenorth-infrastructure`, one staff-only `ubuntu` login, the
       zone's `.240`). The card's *as measured from* line names each probe VM: check it is
       that node. VMs added per template: small-enterprise 3, medium-enterprise 4,
       greyspace-internet 3, soc-training 4, cloud-security 5, large-enterprise 6, red-team 5,

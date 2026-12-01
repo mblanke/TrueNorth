@@ -154,6 +154,7 @@ class TestUpstreamFirewall:
         assert root.findtext("interfaces/wan/gateway") == "WANGW"
         assert root.findtext("gateways/gateway_item/gateway") == "10.50.101.1"  # fw01, the edge
         assert root.findtext("gateways/defaultgw4") == "WANGW"
+        assert root.find("gateways/gateway_item/monitor_disable") is not None  # fw01 answers no ping from it
         assert root.findtext("nat/outbound/mode") == "automatic"
 
     def test_out_of_the_cell_only_dns_to_the_dc_and_the_depot_and_nothing_in(self):

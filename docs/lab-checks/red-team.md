@@ -94,9 +94,11 @@ OBSERVED (template.yaml:37-61) — the full firewall rule list on fw01:
 INFERRED consequences the courses rely on (from the rule list alone; runtime result must
 still be observed on the build):
 
-- attacker_infra has **no** rule to target_corp, so a-kali01 cannot reach t-dc01
-  directly — exactly what C537 m5 step 2 expects the Student to demonstrate
-  (up-red-01:415-416).
+- attacker_infra has **no** rule to target_corp except DNS: since 2026-12-01
+  `dns-to-dc-attacker-infra` passes TCP/UDP 53 to target_corp (owner decision, so the zone
+  can be proven isolated). a-kali01 still cannot reach t-dc01 on any other port; C537 m5
+  step 2 (up-red-01:415-416) must use another port than 53 to show the denial. **OPEN:**
+  up-red-01's text and instructor key still say the attacker network cannot reach t-dc01.
 - attacker_infra → target_dmz is limited to 80/443/25/53 — the "permitted ports" C540 m1
   step 2 and C541 m1 step 2 ask the Student to read off fw01.
 - target_dmz → target_db has no rule (corp-to-db applies to target_corp only), so the
@@ -204,7 +206,7 @@ observation instead.
 | R1 | From a-kali01, resolve the t-web01 and t-web02 host names against t-dns01 | Both names resolve to addresses the Student can record (10.70.1.10 / .11 per template, but the record is what the course grades) | up-red-01:50-51. OBSERVED requirement; resolved values INFERRED from template.yaml:70, :85 |
 | R2 | From a-kali01, connect to each DMZ service the fw01 rule admits, on t-web01, t-mail01, t-dns01 | At least the services the courses test answer "within the permitted ports" (80/443/25/53); the courses grade the recorded answers, not a fixed port | up-red-04:55-57; up-red-05:58-59. OBSERVED requirement; which ports answer is UNKNOWN until the build is probed |
 | R3 | Repeat R2 against t-vpn01 | Whether the VPN concentrator answers on any permitted port is UNKNOWN; C540 m2 s3 requires an answer to be recordable or the path scoped out | up-red-04:145-146. UNKNOWN |
-| R4 | From a-kali01, attempt a connection to t-dc01 | Must fail (no attacker_infra→target_corp rule) — the step exists to demonstrate denial | up-red-01:415-416. OBSERVED requirement, INFERRED from template.yaml:37-61 |
+| R4 | From a-kali01, attempt a connection to t-dc01 | Must fail on every port but 53 (only `dns-to-dc-attacker-infra`, 2026-12-01, passes TCP/UDP 53) — the step exists to demonstrate denial | up-red-01:415-416. OBSERVED requirement, INFERRED from template.yaml:37-61 |
 | R5 | From the t-web01 foothold, probe t-dc01 on 389 and t-sql01 on 1433; probe t-fs01 on 445 | Each result recordable with the rule responsible; 389 expected permitted (in dmz-to-corp), 1433 expected denied (t-sql01 is in target_db and no target_dmz→target_db rule exists), 445 expected denied (t-fs01 is in target_corp but 445 is not in dmz-to-corp's port list) | up-red-05:64-70. OBSERVED requirement; per-port outcomes INFERRED from template.yaml:43-47 |
 | R6 | From p-jump01, trace a connection toward t-dc01 | It arrives; every crossed host recordable with the port that answered (pivot-all permits pivot_network → *) | up-red-05:157-158; template.yaml:57-61. OBSERVED requirement |
 | R7 | From a-kali01, reach the fw01 rule set and each attacker-side host (a-teamserver, a-redir01, a-redir02, a-payload) for inspection | Rule set readable; every attacker-side node's declared services inspectable (C539 requires service names, ports, configs and staged paths as outcomes) | up-red-03:51-57, :135-139, :226, :396. OBSERVED requirement |

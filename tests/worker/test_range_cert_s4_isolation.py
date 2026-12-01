@@ -883,6 +883,17 @@ def test_only_positive_evidence_excludes_a_network(nics):
     assert not any(e.startswith("network_monitoring") for e in range_isolation.excluded(out))
 
 
+def test_an_address_tools_reports_on_the_mirror_network_makes_it_a_zone_again():
+    """The plan says capture NICs only, but VMware Tools reports an address in its CIDR (root
+    on a sensor gave its capture NIC one): measured, not planned, decides."""
+    out = _with_mirror([{"ip": "", "monitor": True}, {"ip": "", "monitor": True}])
+    out["vms"][0]["guest_ips"] = [*out["vms"][0].get("guest_ips", []), "10.70.0.66"]
+    assert "network_monitoring" in [z["zone"] for z in range_isolation.zones(out)]
+    no_cidr = _with_mirror([{"ip": "", "monitor": True}])
+    no_cidr["networks"][-1]["cidr"] = ""
+    assert "network_monitoring" in [z["zone"] for z in range_isolation.zones(no_cidr)]
+
+
 class _NoDb:
     def __enter__(self):
         return self

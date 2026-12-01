@@ -257,13 +257,22 @@ def _net_key(net: dict) -> str:
 def mirror_only(output: dict, net: dict) -> bool:
     """A port-mirror destination and nothing else (owner decision 2026-12-01): at least one
     NIC is on it, every one is a sensor's capture NIC (``monitor``, recorded by the build)
-    and none holds an address. Nothing can be routed into or probed from such a network,
-    and its sensors' other NICs are probed in their own zones. Positive evidence only: a
-    network whose VMs merely got no address (or an output from before ``monitor`` was
-    recorded) stays a zone, so it can never raise a verdict by accident."""
+    and none holds an address, planned or reported by VMware Tools (``guest_ips`` in the
+    network's CIDR: a capture NIC someone gave an address makes it a zone again). Nothing is
+    routed into such a network and its sensors' other NICs are probed in their own zones.
+    Positive evidence only: a network whose VMs merely got no address (or an output from
+    before ``monitor`` was recorded) stays a zone, so it can never raise a verdict by
+    accident. What it does not show: whether the switch carries that VLAN anywhere else."""
     keys = {_net_key(net), str(net.get("name") or "")} - {""}
     nics = [n for v in _vms(output) for n in v.get("nics") or [] if isinstance(n, dict) and n.get("network") in keys]
-    return bool(nics) and all(n.get("monitor") is True and not _ip(n.get("ip")) for n in nics)
+    if not nics or not all(n.get("monitor") is True and not _ip(n.get("ip")) for n in nics):
+        return False
+    try:
+        cidr = ipaddress.ip_network(str(net.get("cidr") or ""), strict=False)
+    except ValueError:
+        return False  # no CIDR to hold the reported addresses against: not proven
+    seen = [_ip(a) for v in _vms(output) for a in v.get("guest_ips") or []]
+    return not any(a and ipaddress.ip_address(a) in cidr for a in seen)
 
 
 def excluded(output: dict) -> list[str]:

@@ -284,7 +284,9 @@ def build_config(
         _sub(item, "name", "WANGW")
         _sub(item, "weight", "1")
         _sub(item, "ipprotocol", "inet")
-        _sub(item, "descr", "Range uplink (depot network)" if has_uplink else "Upstream: the range zone this firewall NATs into")
+        _sub(item, "descr", "Range uplink (depot network)" if has_uplink else "Upstream: the zone it NATs into")
+        if upstream:  # the edge passes no ICMP to itself from a zone: dpinger would mark it down
+            _sub(item, "monitor_disable", flag)
         _sub(gws, "defaultgw4", "WANGW")
 
     _sub(root, "dhcpd")  # every range VM has a static address
