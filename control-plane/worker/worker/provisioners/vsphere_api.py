@@ -2608,7 +2608,7 @@ class VsphereAPIProvisioner(BaseProvisioner):
 
     def _roles_sync(self, si, vm_def: dict, vm_id: str, deadline: float) -> dict[str, dict]:
         session = guest.GuestSession(si.content, self._vm(si, vm_id), vm_def["_guest"], poll=self._guest_poll)
-        return vsphere_roles.install(session, vm_def, deadline)
+        return vsphere_roles.install(session, vm_def, deadline, grace_until=self._budget_end or None)
 
     async def _install_roles(self, si, vm_defs: list[dict], vms_out: list[dict], start: float,
                              errors: list[str], warnings: list[str] | None = None) -> None:
