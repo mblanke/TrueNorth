@@ -146,10 +146,34 @@ def machines(rng: Range, students: set[str] | None = None) -> list[dict[str, Any
 
 
 def student_machines(db: Session, rng: Range) -> set[str]:
-    """The machines a Student is handed accounts on: what their credentials panel lists."""
+    """The machines a Student is handed accounts on: what their credentials panel lists, a
+    domain account's taken where it signs in (``account_machines``)."""
     from ..range_credentials import service as credentials
 
-    return {r.machine for r in credentials.visible_accounts(db, rng, credentials.STUDENT)}
+    return account_machines(rng, [(r.machine, r.username)
+                                  for r in credentials.visible_accounts(db, rng, credentials.STUDENT)])
+
+
+def account_machines(rng: Range, accounts: list[tuple[str, str]]) -> set[str]:
+    """The machines ``accounts`` ((machine, username) pairs) open a console on. An account the
+    build proved as a domain user on its machine (that VM's ``domain_setup.users``, worker
+    vsphere_domain_setup.py, #621) opens the domain's members that joined it (``ad_join`` ok,
+    same domain), not the domain controller: a Student signs in to a workstation with it and
+    has nothing to do at the DC's logon screen. The DC stays a Student machine only through
+    another account on it (a lab session's own Administrator). Never raises on odd output."""
+    vms = vms_of(rng)
+    out: set[str] = set()
+    for machine, username in accounts:
+        domains = {str(setup.get("domain")) for vm in vms
+                   if machine_of(vm, rng.id) == machine and isinstance(setup := vm.get("domain_setup"), dict)
+                   and setup.get("domain") and username in (setup.get("users") or [])}
+        if not domains:
+            out.add(machine)
+            continue
+        out |= {machine_of(vm, rng.id) for vm in vms
+                if isinstance(join := vm.get("ad_join"), dict) and join.get("status") == "ok"
+                and str(join.get("domain")) in domains}
+    return out
 
 
 def _vm(rng: Range, name: str) -> dict[str, Any]:

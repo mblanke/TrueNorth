@@ -18,10 +18,10 @@ Administrator (the Sysprep password, ``_guest``), with the product join's own st
 the DC's Administrator password into it by VMware guest **file transfer**, point the DNS
 servers of every up adapter at the DC, wait for its ``_ldap._tcp.dc._msdcs`` record,
 ``Add-Computer`` (the join reads, then deletes, the password file), reboot. Before the join,
-``TIME_SCRIPT``: the hardware clock is read as UTC from that reboot on, and the clock follows
-the domain hierarchy (the DC, the domain's reliable time source; vsphere_domain_setup.py);
-a failure there is noted in the outcome, never a failed join (#621). Then, in a
-separate command after the reboot, check ``Win32_ComputerSystem.PartOfDomain`` for that
+``vsphere_roles.utc_clock``: the hardware clock is read as UTC (a reboot first when the clock
+is off the worker's, so the member joins in step with the DC), and the clock follows the
+domain hierarchy; a clock that stays off is noted in the outcome, never a failed join (#621).
+Then, in a separate command after the reboot, check ``Win32_ComputerSystem.PartOfDomain`` for that
 domain and the computer's secure channel to the DC. Then the VM's own software.
 
 Outcome: ``vms[].ad_join`` = {status, detail, domain, dc}; ok | failed | skipped. Anything
@@ -62,10 +62,6 @@ while ($true) {
   catch { if ((Get-Date) -gt $until) { exit 30 }; Start-Sleep -Seconds 15 }
 }
 """
-# Before the join (its reboot applies the first line): the RTC is UTC, the clock follows the domain.
-TIME_SCRIPT = (vsphere_roles.RTC_UTC + "\n"
-               "w32tm /config /syncfromflags:domhier /update | Out-Null\n"
-               "exit $LASTEXITCODE\n")
 # Seconds one VM's join (join, reboot, check) may take, never past the build's budget.
 JOIN_TIMEOUT = float(os.environ.get("VSPHERE_DOMAIN_JOIN_TIMEOUT", "1800"))
 # Seconds the check after the reboot waits for the domain and its secure channel.
@@ -172,10 +168,6 @@ def plan(vm_def: dict, vm_defs: list[dict]) -> JoinPlan:
     )
 
 
-def time_command() -> guest.GuestCommand:
-    return products.command("domain-time", TIME_SCRIPT, {0})
-
-
 def verify_command(p: JoinPlan) -> guest.GuestCommand:
     script = products._fill(VERIFY_SCRIPT, domain=products._q(p.domain), wait=str(VERIFY_WAIT))
     return products.command("domain-verify", script, {0, *VERIFY_CODES})
@@ -242,11 +234,8 @@ def join(
         if result != "ok":
             why = products.JOIN_CODES.get(code, f"could not create {products.STATE_DIR} ({result}, exit {code})")
             return outcome(p, "failed", why)
-        try:
-            result, code = session.run(time_command(), deadline)
-        except Exception as exc:  # noqa: BLE001 — the join goes ahead; the outcome says so
-            result, code = products._err(exc), None
-        clock = "" if result == "ok" else f"; its clock was not set to the domain's ({result}, exit {code})"
+        clock = vsphere_roles.utc_clock(session, deadline, reboot_fn)
+        clock = f"; {clock}" if clock else ""
         logger.info("domain join: %s joining %s (DC %s)", p.name, p.domain, p.dc_name)
         uploaded = True
         session.upload(products.JOIN_SECRET, p.domain_password.reveal().encode("utf-8"), deadline)

@@ -131,8 +131,8 @@ POSIX_USERNAME = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
 # but name). The API refuses both in a template (app/range_credentials/accounts.py); the
 # worker drops them again rather than trust the stored template.
 POSIX_GROUP = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
-PRIVILEGED_GROUPS = frozenset({"root", "sudo", "wheel", "admin", "docker", "lxd", "disk", "shadow", "kmem",
-                               "libvirt", "kvm", "sys", "staff"})
+PRIVILEGED_GROUPS = frozenset({"root", "sudo", "wheel", "admin", "docker", "lxd", "incus", "incus-admin", "disk",
+                               "shadow", "kmem", "libvirt", "kvm", "sys", "staff"})
 
 
 def windows_credentials(password: str | None = None) -> GuestCredentials:
@@ -283,9 +283,10 @@ def _sudo(shell: str) -> tuple[str, str]:
     return "/usr/bin/sudo", "-n /bin/sh -c " + shlex.quote(f"{{ {shell} ; }} >>{INSTALL_LOG} 2>&1")
 
 
-# Root steps a catalogue entry may name (``linux.post``), run once after its install; never a
+# Root steps a catalogue entry may name (``linux.post``), run once after the installs; never a
 # command from the catalogue itself. ``capture_group``: dumpcap and tcpdump (where installed)
-# owned root:wireshark, mode 0750 (a dpkg statoverride, so upgrades keep it), with
+# owned root:wireshark, mode 0750 (a dpkg statoverride where dpkg is, so upgrades keep owner
+# and mode; an upgrade drops the capabilities, run the step again), with
 # cap_net_raw,cap_net_admin: a ``wireshark`` group member captures without sudo (#621).
 _CAPTURE_BINARIES = ("/usr/bin/dumpcap", "/usr/bin/tcpdump", "/usr/sbin/tcpdump")
 LINUX_POST_STEPS: dict[str, str] = {
@@ -293,8 +294,10 @@ LINUX_POST_STEPS: dict[str, str] = {
         "getent group wireshark >/dev/null || groupadd --system wireshark; rc=0; "
         f"for b in {' '.join(_CAPTURE_BINARIES)}; do "
         '[ -f "$b" ] && [ ! -L "$b" ] || continue; '
+        "if command -v dpkg-statoverride >/dev/null; then "
         'dpkg-statoverride --list "$b" >/dev/null || dpkg-statoverride --update --add root wireshark 0750 "$b" '
         "|| rc=1; "
+        'else chgrp wireshark "$b" && chmod 0750 "$b" || rc=1; fi; '
         'setcap cap_net_raw,cap_net_admin=eip "$b" || rc=1; '
         "done; exit $rc"
     ),

@@ -83,8 +83,10 @@ def attach(template: dict, session: Session, range_id: str) -> dict:
     declared = load(session, range_id)
     groups = declared_groups(template)
     if groups:
-        declared = {node: [replace(a, groups=groups.get((node, a.username.casefold()), ())) for a in accts]
-                    for node, accts in declared.items()}
+        declared = {
+            node: [replace(a, groups=groups.get((node, a.username.casefold()), ())) for a in accts]
+            for node, accts in declared.items()
+        }
     copies = []
     matched: set[str] = set()
     for vm in vms:

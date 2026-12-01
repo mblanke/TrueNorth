@@ -235,7 +235,7 @@ def test_join_sets_dns_to_the_dc_joins_with_the_password_from_a_file_reboots_the
         "domain": "corp.range.local",
         "dc": "r-dc01",
     }
-    assert s.labels() == ["role-setup-init", "domain-time", "domain-join", "domain-verify"]
+    assert s.labels() == ["role-setup-init", "domain-clock", "domain-join", "domain-verify"]
     assert reboots == [100]
     assert s.creds.username == "Administrator" and s.creds.password.reveal() == LOCAL_PASSWORD
     assert s.sent[vp.JOIN_SECRET] == DC_PASSWORD.encode()  # by file transfer only
@@ -252,17 +252,38 @@ def test_join_sets_dns_to_the_dc_joins_with_the_password_from_a_file_reboots_the
 def test_before_the_join_the_rtc_is_read_as_utc_and_the_clock_follows_the_domain():
     # #621: Windows read vSphere's UTC hardware clock as Eastern local time (5 h ahead in UTC).
     s = FakeSession({"domain-join": [3010]})
-    dj.join(_session_for(s), _plan(), 100, lambda session, d: None)
-    time = dict(s.ran)["domain-time"]
-    assert "-Name RealTimeIsUniversal -PropertyType DWord -Value 1" in time
-    assert "w32tm /config /syncfromflags:domhier /update" in time
+    reboots: list[float] = []
+    out = dj.join(_session_for(s), _plan(), 100, lambda session, d: reboots.append(d))
+    clock = dict(s.ran)["domain-clock"]
+    assert "-Name RealTimeIsUniversal -PropertyType DWord -Value 1" in clock
+    assert "w32tm.exe /config /syncfromflags:domhier /update" in clock
+    assert "ToUnixTimeSeconds()" in clock and "exit 10" in clock
+    assert reboots == [100] and out["detail"] == "joined corp.range.local (domain controller r-dc01)"
 
 
-@pytest.mark.parametrize("how", ["exit", "raise"])
-def test_a_clock_step_that_fails_does_not_stop_the_join(how):
-    s = FakeSession({"domain-time": [7]} if how == "exit" else {}, raise_on="domain-time" if how == "raise" else "")
+def test_a_clock_off_the_workers_is_fixed_by_a_reboot_before_the_join():
+    """The DC reads its clock right from its promotion reboot on; a member must too before it
+    joins, or it joins 5 h off the DC (Kerberos allows 5 minutes; review of #621)."""
+    s = FakeSession({"domain-clock": [10, 0], "domain-join": [3010]})
+    reboots: list[str] = []
+    out = dj.join(_session_for(s), _plan(), 100, lambda session, d: reboots.append(s.labels()[-1]))
+    assert s.labels() == ["role-setup-init", "domain-clock", "domain-clock", "domain-join", "domain-verify"]
+    assert reboots == ["domain-clock", "domain-join"]  # once for the clock, once for the join
+    assert out["status"] == "ok" and "clock" not in out["detail"]
+
+
+@pytest.mark.parametrize(
+    ("codes", "raise_on", "text"),
+    [
+        ({"domain-clock": [10]}, "", "more than 120s off the worker's after a reboot"),
+        ({"domain-clock": [7]}, "", "could not be checked (failed, exit 7)"),
+        ({}, "domain-clock", "could not be checked (RuntimeError)"),
+    ],
+)
+def test_a_clock_that_stays_off_does_not_stop_the_join(codes, raise_on, text):
+    s = FakeSession(codes, raise_on=raise_on)
     out = dj.join(_session_for(s), _plan(), 100, lambda session, d: None)
-    assert out["status"] == "ok" and "its clock was not set to the domain's" in out["detail"]
+    assert out["status"] == "ok" and text in out["detail"]
     assert "domain-join" in s.labels() and DC_PASSWORD not in out["detail"]
 
 

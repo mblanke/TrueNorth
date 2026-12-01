@@ -16,11 +16,12 @@ What the config holds:
   reserved, gateway ``WANGW``) when there is one, then ``lan``, ``opt1``… one per zone,
   each at the zone's gateway address. Without an uplink the first zone takes the ``wan``
   slot (pfSense always has one) with no gateway and no NAT.
-* outbound NAT on WAN (automatic), the DNS resolver on the zone interfaces. The resolver
-  answers for the range only: pfSense's unbound gets ``local-zone: "." static`` (its custom
-  options), so a name it holds no data for is NXDOMAIN at once instead of a recursion to
-  the internet's root servers, which "nothing leaves the range" blocks and logs (issue #621:
-  ~2.9 M log lines in 19 h on one range).
+* outbound NAT on WAN (automatic), the DNS resolver on the zone interfaces. pfSense's unbound
+  gets ``local-zone: "." static`` (its custom options): a name outside the system domain is
+  NXDOMAIN at once instead of a recursion to the internet's root servers, which "nothing
+  leaves the range" blocked and logged (issue #621: ~2.9 M log lines in 19 h on one range).
+  Names under the system domain (a ``transparent`` zone) still recurse when the firewall
+  holds no data for them; the unlogged WAN rule below drops those quietly.
 * the time servers (``time_servers``: the template's ``time_source``, render.py
   ``ntp_servers``), when the template names one.
 * rules, per zone interface: DNS to the firewall; the depot (``TN_DEPOT`` on

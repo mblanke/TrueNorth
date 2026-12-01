@@ -186,12 +186,14 @@ def _validated_in_guest(session: guest.GuestSession, acct: guest.RangeAccount, d
     path = rf"C:\Windows\Temp\tn-check-{secrets.token_hex(8)}.txt"
     args = (f"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
             f"{_encoded(VALIDATE_SCRIPT.format(path=_ps(path), user=_ps(acct.username)))}")
+    status, code = "not run", None
     try:
         session.upload(path, acct.password.reveal().encode(), deadline)
         status, code = session.run(guest.GuestCommand("rotate-check", POWERSHELL, args, frozenset({0, 1})), deadline)
     except Exception:  # noqa: BLE001 — not verified
+        status = "failed"
+    if status != "ok":  # a check that was killed or never started did not delete the file
         _remove(session, "windows", path, "", deadline)
-        return False
     return status == "ok" and code == 0
 
 

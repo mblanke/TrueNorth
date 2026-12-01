@@ -35,14 +35,30 @@ def _acct(name: str, pw: str, admin: bool = False) -> guest.RangeAccount:
 
 def _dc(**over) -> dict:
     return {
-        "name": "r-dc01", "roles": ["ad-ds", "dns"], "ad_domain": "range.local", "ad_forest_root": True,
+        "name": "r-dc01",
+        "roles": ["ad-ds", "dns"],
+        "ad_domain": "range.local",
+        "ad_forest_root": True,
         "nics": [{"ip": "10.0.2.10", "gateway": "10.0.2.1"}],
         "_guest": guest.GuestCredentials("windows", "Administrator", guest.Secret(ADMIN_PW)),
-        "_accounts": [_acct("Administrator", ADMIN_PW, True), _acct("student", STUDENT_PW),
-                      _acct("student2", SECOND_PW), _acct("helpdesk", "Helpdesk-Pass-4!", True),
-                      _acct("RANGE\\bad", "Bad-Pass-5!"), _acct("a-name-longer-than-twenty", "Long-Pass-6!")],
+        "_accounts": [
+            _acct("Administrator", ADMIN_PW, True),
+            _acct("student", STUDENT_PW),
+            _acct("student2", SECOND_PW),
+            _acct("helpdesk", "Helpdesk-Pass-4!", True),
+            _acct("RANGE\\bad", "Bad-Pass-5!"),
+            _acct("a-name-longer-than-twenty", "Long-Pass-6!"),
+        ],
         **over,
     }
+
+
+FIREWALL = {"name": "r-fw01", "os": "pfsense", "nics": [{"ip": "10.0.1.1"}, {"ip": "10.0.2.1"}]}
+
+
+def _plan(**over) -> ds.SetupPlan:
+    dc = _dc(**over)
+    return ds.plan(dc, [dc, FIREWALL])
 
 
 class FakeSession:
@@ -71,7 +87,8 @@ class FakeSession:
         if self.raise_on and cmd.label == self.raise_on:
             raise RuntimeError(f"guest ops refused for {ADMIN_PW}")
         seq = self.codes.get(cmd.label)
-        code = (seq.pop(0) if len(seq) > 1 else seq[0]) if seq else 0
+        default = ds.SETTINGS_BASE if cmd.label == "domain-settings" else 0  # all settings applied
+        code = (seq.pop(0) if len(seq) > 1 else seq[0]) if seq else default
         if cmd.label.startswith("domain-user") or cmd.label == "domain-user-cleanup":
             self.files.pop(ds.USER_SECRET, None)  # the script deletes it in its finally
         return ("ok" if code in cmd.ok_codes else "failed"), code
@@ -107,8 +124,12 @@ def test_only_on_the_forest_root_dc(over):
 
 
 def test_plan_uses_the_dc_login_and_its_gateway_and_never_prints_a_password():
-    p = ds.plan(_dc())
+    p = _plan()
     assert (p.domain, p.gateway, p.login.password.reveal()) == ("range.local", "10.0.2.1", ADMIN_PW)
+    # A gateway that is no pfSense firewall of the range (a VyOS router serves the zones no DNS):
+    # no forwarder, root hints untouched.
+    assert ds.plan(_dc()).gateway == ""
+    assert ds.plan(_dc(), [_dc(), {"os": "vyos", "nics": [{"ip": "10.0.2.1"}]}]).gateway == ""
     assert ADMIN_PW not in repr(p) and STUDENT_PW not in repr(p)
     with pytest.raises(vp.PlanError) as exc:
         ds.plan(_dc(_guest=None))
@@ -122,16 +143,24 @@ def test_plan_uses_the_dc_login_and_its_gateway_and_never_prints_a_password():
 
 def test_users_by_file_then_the_domain_settings_and_no_secret_on_a_command_line():
     s = FakeSession()
-    out = ds.run(_session_for(s), ds.plan(_dc()), 100)
+    out = ds.run(_session_for(s), _plan(), 100)
     assert out["status"] == "ok", out
     assert out["users"] == ["student", "student2", "helpdesk"]
     assert out["settings"] == {"time_source": "ok", "dns_query_log": "ok", "dns_forwarder": "ok", "lockout": "ok"}
-    assert s.labels() == ["role-setup-init", "domain-user:student", "domain-user:student2", "domain-user:helpdesk",
-                          "domain-settings"]
+    assert s.labels() == [
+        "role-setup-init",
+        "domain-user:student",
+        "domain-user:student2",
+        "domain-user:helpdesk",
+        "domain-settings",
+    ]
     assert s.creds.username == "Administrator" and s.creds.password.reveal() == ADMIN_PW
     # one password per upload, each into the locked-down deploy folder, and gone afterwards
-    assert s.sent == [(ds.USER_SECRET, STUDENT_PW.encode()), (ds.USER_SECRET, SECOND_PW.encode()),
-                      (ds.USER_SECRET, b"Helpdesk-Pass-4!")]
+    assert s.sent == [
+        (ds.USER_SECRET, STUDENT_PW.encode()),
+        (ds.USER_SECRET, SECOND_PW.encode()),
+        (ds.USER_SECRET, b"Helpdesk-Pass-4!"),
+    ]
     assert ds.USER_SECRET.startswith(vp.STATE_DIR) and ds.USER_SECRET not in s.files
     for _, script in s.ran:
         for pw in (ADMIN_PW, STUDENT_PW, SECOND_PW, "Helpdesk-Pass-4!"):
@@ -141,7 +170,7 @@ def test_users_by_file_then_the_domain_settings_and_no_secret_on_a_command_line(
 
 def test_the_user_script_creates_or_resets_then_proves_the_password():
     s = FakeSession()
-    ds.run(_session_for(s), ds.plan(_dc()), 100)
+    ds.run(_session_for(s), _plan(), 100)
     scripts = dict(s.ran)
     student, helpdesk = scripts["domain-user:student"], scripts["domain-user:helpdesk"]
     assert "$name = 'student'" in student and f"$f = '{ds.USER_SECRET}'" in student
@@ -155,9 +184,11 @@ def test_the_user_script_creates_or_resets_then_proves_the_password():
 
 def test_the_domain_settings_script():
     s = FakeSession()
-    ds.run(_session_for(s), ds.plan(_dc()), 100)
+    ds.run(_session_for(s), _plan(), 100)
     script = dict(s.ran)["domain-settings"]
     assert "w32tm.exe /config /reliable:yes /update" in script
+    assert "-Name LocalClockDispersion -Value 0" in script  # timesyncd and ntpd accept the DC
+    assert script.rstrip().endswith("exit (100 + $rc)")
     assert "Set-DnsServerDiagnostics -Queries $true" in script and "-EnableLoggingToFile $true" in script
     assert "wevtutil.exe sl 'Microsoft-Windows-DNSServer/Analytical' /e:true /q:true" in script
     assert "$gw = '10.0.2.1'" in script and "Set-DnsServerForwarder -IPAddress $gw -UseRootHint $false" in script
@@ -166,16 +197,21 @@ def test_the_domain_settings_script():
     assert "@('LockoutBadCount', 5), @('ResetLockoutCount', 15), @('LockoutDuration', 15)" in script
     assert "Set-ADObject -Identity $dn -Replace @{versionNumber = $v}" in script and "Version=$v" in script
     assert "-LockoutThreshold 5" in script
+    assert '=[^\\r\\n]*"' in script  # CRLF kept in GptTmpl.inf
     assert script.index("w32tm") < script.index("Set-DnsServerDiagnostics") < script.index("LockoutBadCount")
 
 
 @pytest.mark.parametrize(
-    ("code", "text"), [(52, "user student2 was set but its password does not validate"),
-                       (51, "user student2 could not be created or reset"),
-                       (50, "user student2 the AD cmdlets did not answer")])
+    ("code", "text"),
+    [
+        (52, "user student2 was set but its password does not validate"),
+        (51, "user student2 could not be created or reset"),
+        (50, "user student2 the AD cmdlets did not answer"),
+    ],
+)
 def test_a_user_that_is_not_proven_is_not_reported_and_its_file_is_removed(code, text):
     s = FakeSession({"domain-user:student2": [code]})
-    out = ds.run(_session_for(s), ds.plan(_dc()), 100)
+    out = ds.run(_session_for(s), _plan(), 100)
     assert out["status"] == "partial" and text in out["detail"]
     assert out["users"] == ["student", "helpdesk"]
     assert s.labels().count("domain-user-cleanup") == 1 and ds.USER_SECRET not in s.files
@@ -183,37 +219,53 @@ def test_a_user_that_is_not_proven_is_not_reported_and_its_file_is_removed(code,
 
 def test_a_guest_error_on_one_user_leaves_the_others():
     s = FakeSession(raise_on="domain-user:student")
-    out = ds.run(_session_for(s), ds.plan(_dc()), 100)
+    out = ds.run(_session_for(s), _plan(), 100)
     assert out["users"] == ["student2", "helpdesk"] and out["status"] == "partial"
     assert ADMIN_PW not in out["detail"]
 
 
 @pytest.mark.parametrize(
     ("code", "settings", "status"),
-    [(8, {"time_source": "ok", "dns_query_log": "ok", "dns_forwarder": "ok", "lockout": "failed"}, "partial"),
-     (3, {"time_source": "failed", "dns_query_log": "failed", "dns_forwarder": "ok", "lockout": "ok"}, "partial")])
+    [
+        (108, {"time_source": "ok", "dns_query_log": "ok", "dns_forwarder": "ok", "lockout": "failed"}, "partial"),
+        (103, {"time_source": "failed", "dns_query_log": "failed", "dns_forwarder": "ok", "lockout": "ok"}, "partial"),
+    ],
+)
 def test_each_setting_that_failed_is_named(code, settings, status):
     s = FakeSession({"domain-settings": [code]})
-    out = ds.run(_session_for(s), ds.plan(_dc()), 100)
+    out = ds.run(_session_for(s), _plan(), 100)
     assert (out["status"], out["settings"]) == (status, settings)
     assert "not applied: " in out["detail"]
 
 
+@pytest.mark.parametrize("code", [0, 1, 7])
+def test_powershells_own_exit_codes_are_never_read_as_applied(code):
+    s = FakeSession({"domain-settings": [code]})
+    out = ds.run(_session_for(s), _plan(), 100)
+    assert set(out["settings"].values()) == {"failed"} and out["status"] == "partial"
+
+
 def test_ad_that_never_answers_fails_everything():
-    s = FakeSession({"domain-user:student": [50], "domain-user:student2": [50], "domain-user:helpdesk": [50],
-                     "domain-settings": [50]})
-    out = ds.run(_session_for(s), ds.plan(_dc()), 100)
+    s = FakeSession(
+        {
+            "domain-user:student": [50],
+            "domain-user:student2": [50],
+            "domain-user:helpdesk": [50],
+            "domain-settings": [50],
+        }
+    )
+    out = ds.run(_session_for(s), _plan(), 100)
     assert out["status"] == "failed" and out["users"] == []
     assert set(out["settings"].values()) == {"failed"}
 
 
 def test_a_folder_that_cannot_be_locked_down_gets_no_password():
     s = FakeSession({"role-setup-init": [34]})
-    out = ds.run(_session_for(s), ds.plan(_dc()), 100)
+    out = ds.run(_session_for(s), _plan(), 100)
     assert out["status"] == "failed" and s.sent == [] and s.labels() == ["role-setup-init"]
 
 
 def test_a_dc_with_no_other_accounts_still_gets_its_settings():
     s = FakeSession()
-    out = ds.run(_session_for(s), ds.plan(_dc(_accounts=[_acct("Administrator", ADMIN_PW, True)])), 100)
+    out = ds.run(_session_for(s), _plan(_accounts=[_acct("Administrator", ADMIN_PW, True)]), 100)
     assert out["status"] == "ok" and out["users"] == [] and s.labels() == ["role-setup-init", "domain-settings"]

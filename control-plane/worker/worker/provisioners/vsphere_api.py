@@ -2765,7 +2765,7 @@ class VsphereAPIProvisioner(BaseProvisioner):
                 res = domain_setup.skipped(vm_def, f"the forest is not up (ad-ds {state or 'not run'})")
             else:
                 try:
-                    plan = domain_setup.plan(vm_def)
+                    plan = domain_setup.plan(vm_def, vm_defs)
                 except vsphere_products.PlanError as exc:
                     res = domain_setup.outcome(None, exc.status, str(exc), domain=str(vm_def.get("ad_domain") or ""))
             if plan is not None:

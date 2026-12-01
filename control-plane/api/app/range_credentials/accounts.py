@@ -77,8 +77,8 @@ REDACTED = "********"
 # journal and captures packets, never more). The worker checks the same (vsphere_guest).
 GROUP_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 MAX_GROUPS = 16
-PRIVILEGED_GROUPS = frozenset({"root", "sudo", "wheel", "admin", "docker", "lxd", "disk", "shadow", "kmem",
-                               "libvirt", "kvm", "sys", "staff"})
+PRIVILEGED_GROUPS = frozenset({"root", "sudo", "wheel", "admin", "docker", "lxd", "incus", "incus-admin", "disk",
+                               "shadow", "kmem", "libvirt", "kvm", "sys", "staff"})
 
 # Generated passwords: Windows complexity (three of four classes; we use all four) and
 # symbols that need no quoting in a shell, YAML, Sysprep XML or cloud-config.

@@ -18,12 +18,14 @@ Administrator (``_guest``; the domain's Administrator since the promotion):
    ``PrincipalContext.ValidateCredentials``. Only a proven user is reported
    (``users``) and so marked set (``accounts_applied``, vsphere_api._verify_accounts);
 2. **domain settings** (``DOMAIN_SCRIPT``, no secret): the DC is the domain's reliable time
-   source (``w32tm /reliable:yes``; members follow the domain hierarchy,
-   vsphere_domain_join.TIME_SCRIPT; Linux machines and the firewall use ``time_source``);
-   DNS query logging to ``%SystemRoot%\\System32\\dns\\dns.log`` and the DNS Server
-   Analytical log; non-AD names forwarded to the DC's gateway (the range firewall, which
-   answers for the range only) with root hints off; last, account lockout (``LOCKOUT``),
-   written into the Default Domain Policy itself so a policy refresh keeps it, then applied.
+   source (``w32tm /reliable:yes``, and ``LocalClockDispersion`` 0: with the default 10 s,
+   systemd-timesyncd and ntpd refuse a DC on its own clock for its root distance; members
+   follow the domain hierarchy, vsphere_roles.utc_clock; Linux machines and the firewall use
+   ``time_source``); DNS query logging to ``%SystemRoot%\\System32\\dns\\dns.log`` and the DNS
+   Server Analytical log; when the DC's gateway is a pfSense firewall of the range (which
+   answers for the range only), names outside the domain are forwarded to it with root hints
+   off; last, account lockout (``LOCKOUT``), written into the Default Domain Policy itself so
+   a policy refresh keeps it, then applied. It reaches the members' local accounts too.
 
 The provisioner then turns on VMware Tools' periodic time sync for the DC
 (vsphere_api._setup_domains): the DC follows its host's clock and the domain follows the DC.
@@ -42,6 +44,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from .. import pfsense_config
 from . import vsphere_guest as guest
 from . import vsphere_products as products
 
@@ -106,6 +109,9 @@ try {
 
 # Bits of DOMAIN_SCRIPT's exit code: each setting that failed (0: all applied).
 SETTING_BITS = {"time_source": 1, "dns_query_log": 2, "dns_forwarder": 4, "lockout": 8}
+# DOMAIN_SCRIPT exits SETTINGS_BASE + the bits, so PowerShell's own 0 and 1 are never read as
+# "applied" (review of #621).
+SETTINGS_BASE = 100
 
 DOMAIN_SCRIPT = """$ErrorActionPreference = 'Stop'
 $until = (Get-Date).AddSeconds(__WAIT__)
@@ -116,6 +122,7 @@ while ($true) {
 $rc = 0
 # The domain's reliable time source (the PDC emulator of the forest root, on its own clock).
 try {
+  Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\W32Time\\Config' -Name LocalClockDispersion -Value 0
   & w32tm.exe /config /reliable:yes /update | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'w32tm' }
   Restart-Service w32time
@@ -143,7 +150,7 @@ try {
   if ($text -notmatch '(?m)^\\[System Access\\]') { $text = $text.TrimEnd() + "`r`n[System Access]`r`n" }
   foreach ($kv in @(@('LockoutBadCount', __COUNT__), @('ResetLockoutCount', __WINDOW__), @('LockoutDuration', __DURATION__))) {
     $line = "$($kv[0]) = $($kv[1])"
-    if ($text -match "(?m)^$($kv[0])\\s*=.*$") { $text = $text -replace "(?m)^$($kv[0])\\s*=.*$", $line }
+    if ($text -match "(?m)^$($kv[0])\\s*=[^\\r\\n]*") { $text = $text -replace "(?m)^$($kv[0])\\s*=[^\\r\\n]*", $line }
     else { $text = $text -replace '(?m)^\\[System Access\\]\\s*$', "[System Access]`r`n$line" }
   }
   [IO.File]::WriteAllText($inf, $text, [Text.Encoding]::Unicode)
@@ -158,7 +165,7 @@ try {
   & gpupdate.exe /target:computer /force | Out-Null
   if ((Get-ADDefaultDomainPasswordPolicy -Identity $d.DNSRoot).LockoutThreshold -ne __COUNT__) { throw 'lockout' }
 } catch { $rc = $rc -bor 8 }
-exit $rc
+exit (__BASE__ + $rc)
 """
 
 CLEANUP_SCRIPT = "Remove-Item -Force -ErrorAction SilentlyContinue '__SECRET__'\nexit 0\n"
@@ -195,14 +202,28 @@ class SetupPlan:
         return (self.login.password, *(u.password for u in self.users))
 
 
-def plan(vm_def: dict) -> SetupPlan:
+def forwarder(vm_def: dict, vm_defs: list[dict]) -> str:
+    """The DC's gateway when a pfSense firewall of the range holds that address (its resolver
+    answers for the range only), else "": a VyOS router, say, serves no DNS to the zones."""
+    gateway = next((str(n["gateway"]) for n in vm_def.get("nics") or [] if n.get("gateway")), "")
+    firewalls = {
+        str(n.get("ip"))
+        for v in vm_defs
+        if pfsense_config.product_of(v) == "pfsense"
+        for n in v.get("nics") or []
+        if n.get("ip")
+    }
+    return gateway if gateway and gateway in firewalls else ""
+
+
+def plan(vm_def: dict, vm_defs: list[dict] | None = None) -> SetupPlan:
     """What the setup needs (vsphere_products.PlanError when it cannot run)."""
     if not is_forest_root(vm_def):
         raise products.PlanError("not the forest-root domain controller of its domain")
     login = vm_def.get("_guest")
     if login is None:
         raise products.PlanError("no guest login for this VM", "failed")
-    gateway = next((str(n["gateway"]) for n in vm_def.get("nics") or [] if n.get("gateway")), "")
+    gateway = forwarder(vm_def, vm_defs if vm_defs is not None else [vm_def])
     return SetupPlan(
         name=str(vm_def.get("name") or ""),
         domain=str(vm_def.get("ad_domain") or "range.local"),
@@ -233,8 +254,9 @@ def domain_command(p: SetupPlan) -> guest.GuestCommand:
         count=str(count),
         duration=str(duration),
         window=str(window),
+        base=str(SETTINGS_BASE),
     )
-    return products.command("domain-settings", script, {AD_NOT_READY, *range(16)})
+    return products.command("domain-settings", script, {AD_NOT_READY, *range(SETTINGS_BASE, SETTINGS_BASE + 16)})
 
 
 def cleanup_command() -> guest.GuestCommand:
@@ -264,9 +286,9 @@ def warning(name: str, out: dict) -> str:
 
 def settings_of(code: int | None) -> dict[str, str]:
     """``{setting: ok | failed}`` from DOMAIN_SCRIPT's exit code."""
-    if code is None or code == AD_NOT_READY or not 0 <= code < 16:
-        return {k: "failed" for k in SETTING_BITS}
-    return {k: "failed" if code & bit else "ok" for k, bit in SETTING_BITS.items()}
+    if code is None or not SETTINGS_BASE <= code < SETTINGS_BASE + 16:
+        return dict.fromkeys(SETTING_BITS, "failed")
+    return {k: "failed" if (code - SETTINGS_BASE) & bit else "ok" for k, bit in SETTING_BITS.items()}
 
 
 def run(session_for: Callable[[guest.GuestCredentials], object], p: SetupPlan, deadline: float) -> dict:

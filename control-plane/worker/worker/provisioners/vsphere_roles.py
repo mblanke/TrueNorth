@@ -30,6 +30,7 @@ from __future__ import annotations
 import base64
 import logging
 import secrets
+import time
 
 from .. import windows_roles
 from . import vsphere_guest as guest
@@ -161,6 +162,48 @@ def install(session: guest.GuestSession, vm_def: dict, deadline: float, reboot_f
         logger.warning("role install on %s failed: %s", getattr(session.vm, "name", ""), guest.redact(str(exc), creds))
         return mark("failed", (getattr(exc, "msg", None) or str(exc) or type(exc).__name__)[:300], step)
     return status
+
+
+# Before a domain join (vsphere_domain_join, vsphere_products): the RTC is read as UTC from the
+# next boot on (RTC_UTC), the clock follows the domain hierarchy after the join, and the
+# guest's clock is compared with the worker's. A DC is right from its promotion reboot on, so
+# a member still reading the RTC as local time would join 5 h off it (Kerberos allows 5
+# minutes; #621 review). The flag only takes effect at boot (setting the clock in the same
+# boot would write the RTC back as local time), so a clock that is off means a reboot first.
+CLOCK_REBOOT = 10
+CLOCK_MAX_SKEW = 120  # seconds
+CLOCK_SCRIPT = (
+    "$ErrorActionPreference = 'Stop'\n" + RTC_UTC + "\n"
+    "& w32tm.exe /config /syncfromflags:domhier /update | Out-Null\n"
+    "$skew = [Math]::Abs([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - __EPOCH__)\n"
+    f"if ($skew -gt {CLOCK_MAX_SKEW}) {{ exit {CLOCK_REBOOT} }}\n"
+    "exit 0\n"
+)
+
+
+def clock_command(epoch: int) -> guest.GuestCommand:
+    return powershell("domain-clock", CLOCK_SCRIPT.replace("__EPOCH__", str(int(epoch))),
+                      frozenset({0, CLOCK_REBOOT}))
+
+
+def utc_clock(session: guest.GuestSession, deadline: float, reboot_fn=reboot, now=time.time) -> str:
+    """Run CLOCK_SCRIPT; when the guest's clock is more than CLOCK_MAX_SKEW off the worker's,
+    reboot once (the RTC is then read as UTC) and check again. "" when the clock is right,
+    else why not. Never raises: the join goes ahead either way and its outcome says so."""
+    result, code = "not run", None
+    try:
+        for attempt in range(2):
+            result, code = session.run(clock_command(int(now())), deadline)
+            if result == "ok" and code == 0:
+                return ""
+            if result != "ok" or attempt:
+                break
+            reboot_fn(session, deadline)
+    except Exception as exc:  # noqa: BLE001 — reported in the join's outcome
+        return f"its clock could not be checked ({type(exc).__name__})"
+    if result == "ok":
+        return f"its clock is more than {CLOCK_MAX_SKEW}s off the worker's after a reboot"
+    return f"its clock could not be checked ({result}, exit {code})"
 
 
 def errors(name: str, status: dict[str, dict]) -> list[str]:

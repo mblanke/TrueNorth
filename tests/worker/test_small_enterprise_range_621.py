@@ -63,8 +63,13 @@ def test_the_capture_step_runs_once_after_every_install_and_is_reported():
     assert [c.label for c in cmds] == ["cloud-init", "apt-update", "tshark", "nginx", "tcpdump", "post:capture_group"]
     post = cmds[-1]
     assert post.step is False  # a failure shows on the range as a package outcome
-    for part in ("groupadd --system wireshark", "dpkg-statoverride --update --add root wireshark 0750",
-                 "setcap cap_net_raw,cap_net_admin=eip", "/usr/bin/dumpcap", "/usr/bin/tcpdump"):
+    for part in (
+        "groupadd --system wireshark",
+        "dpkg-statoverride --update --add root wireshark 0750",
+        "setcap cap_net_raw,cap_net_admin=eip",
+        "/usr/bin/dumpcap",
+        "/usr/bin/tcpdump",
+    ):
         assert part in post.arguments
 
 
@@ -91,9 +96,16 @@ def test_the_template_gives_analyst_journal_log_and_capture_groups_and_nothing_p
 
 
 def test_attach_hands_the_groups_to_the_account(monkeypatch):
-    monkeypatch.setattr(range_accounts, "load", lambda session, rid: {
-        "jump-box": [guest.RangeAccount("analyst", guest.Secret("Pw-1!aaaa")),
-                     guest.RangeAccount("ubuntu", guest.Secret("Pw-2!bbbb"), True)]})
+    monkeypatch.setattr(
+        range_accounts,
+        "load",
+        lambda session, rid: {
+            "jump-box": [
+                guest.RangeAccount("analyst", guest.Secret("Pw-1!aaaa")),
+                guest.RangeAccount("ubuntu", guest.Secret("Pw-2!bbbb"), True),
+            ]
+        },
+    )
     tpl = {**_template(), "vms": [{"name": f"{RANGE_ID[:8]}-jump-box", "node_id": "jump-box"}]}
     (vm,) = range_accounts.attach(tpl, None, RANGE_ID)["vms"]
     by_name = {a.username: a for a in vm["_accounts"]}
@@ -103,17 +115,21 @@ def test_attach_hands_the_groups_to_the_account(monkeypatch):
 
 
 def test_a_machine_named_by_its_node_name_matches_too():
-    tpl = {"nodes": [{"id": "jb", "name": "Jump Host"}],
-           "accounts": [{"machine": "Jump Host", "username": "Analyst", "groups": ["adm"]}]}
+    tpl = {
+        "nodes": [{"id": "jb", "name": "Jump Host"}],
+        "accounts": [{"machine": "Jump Host", "username": "Analyst", "groups": ["adm"]}],
+    }
     assert range_accounts.declared_groups(tpl) == {("jb", "analyst"): ("adm",)}
 
 
 def test_cloud_init_gets_the_groups_and_a_user_never_a_privileged_one():
-    users, _ = guest.account_users([
-        guest.RangeAccount("analyst", guest.Secret("Pw-1!aaaa"), groups=("adm", "systemd-journal", "wireshark")),
-        guest.RangeAccount("sneaky", guest.Secret("Pw-2!bbbb"), groups=("sudo", "docker", "adm", "Bad Name")),
-        guest.RangeAccount("ops", guest.Secret("Pw-3!cccc"), True, groups=("docker",)),
-    ])
+    users, _ = guest.account_users(
+        [
+            guest.RangeAccount("analyst", guest.Secret("Pw-1!aaaa"), groups=("adm", "systemd-journal", "wireshark")),
+            guest.RangeAccount("sneaky", guest.Secret("Pw-2!bbbb"), groups=("sudo", "docker", "adm", "Bad Name")),
+            guest.RangeAccount("ops", guest.Secret("Pw-3!cccc"), True, groups=("docker",)),
+        ]
+    )
     by_name = {u["name"]: u for u in users}
     assert by_name["analyst"]["groups"] == "adm, systemd-journal, wireshark"
     assert by_name["sneaky"]["groups"] == "adm" and "sudo" not in by_name["sneaky"]
@@ -129,13 +145,16 @@ def test_every_vm_but_the_dc_gets_the_dcs_address_as_its_time_source():
     vms = _rendered()
     assert "ntp_servers" not in vms["dc-01"]
     assert {n: v.get("ntp_servers") for n, v in vms.items() if n != "dc-01"} == {
-        n: ["10.0.2.10"] for n in ("jump-box", "ws-01", "ws-02", "ws-03", "fw-01")}
+        n: ["10.0.2.10"] for n in ("jump-box", "ws-01", "ws-02", "ws-03", "fw-01")
+    }
 
 
 @pytest.mark.parametrize("source", ["", "nope", "fw"])
 def test_no_time_source_without_one_static_address(source):
-    tpl = {"nodes": [{"id": "a", "os": "ubuntu-2404", "ip": "10.0.0.5"}, {"id": "fw", "os": "pfsense", "count": 2}],
-           "time_source": source}
+    tpl = {
+        "nodes": [{"id": "a", "os": "ubuntu-2404", "ip": "10.0.0.5"}, {"id": "fw", "os": "pfsense", "count": 2}],
+        "time_source": source,
+    }
     assert render.time_source(tpl, tpl["nodes"]) == ("", "")
     assert not any("ntp_servers" in v for v in _rendered(tpl).values())
 
@@ -170,12 +189,18 @@ def test_every_template_renders_and_its_firewalls_config_fits(path):
         pytest.skip("no machines")
     out = render.render_topology(template, RANGE_ID, lambda alias: alias)
     rules = ((template.get("network") or {}) if isinstance(template.get("network"), dict) else {}).get(
-        "firewall_rules") or []
+        "firewall_rules"
+    ) or []
     for vm in out["vm_definitions"]:
         if product := pf.product_of(vm):
             nics = [{**dict(n), "uplink": False} for n in vm["nics"]]
             if not nics or not all(n.get("ip") for n in nics):
                 continue
-            cfg = pf.build_config({**vm, "nics": nics}, networks=out["network_definitions"], rules=rules,
-                                  product=product, time_servers=vm.get("ntp_servers"))
+            cfg = pf.build_config(
+                {**vm, "nics": nics},
+                networks=out["network_definitions"],
+                rules=rules,
+                product=product,
+                time_servers=vm.get("ntp_servers"),
+            )
             assert len(pf.encode(cfg.xml)) < pf.MAX_GUESTINFO

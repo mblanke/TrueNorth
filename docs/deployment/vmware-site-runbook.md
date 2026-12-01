@@ -930,31 +930,42 @@ in `vms[].domain_setup`):
 - every other account the template declares on the DC becomes a domain user (`role: user`:
   Domain Users only; `role: admin`: also Domain Admins). Each password goes into
   `C:\TrueNorth\deploy` by guest file transfer, is read and deleted by the script, and is
-  proven with `ValidateCredentials`. Only a proven user is marked set on the Credentials panel;
-- the DC is the domain's reliable time source (`w32tm /config /reliable:yes`), and VMware
-  Tools' periodic time sync is turned on for the DC only;
+  proven with `ValidateCredentials`. Only a proven user is marked set on the Credentials panel.
+  A Student's console for such an account is on the domain's joined members, not on the DC
+  (`app/classes/consoles.py` `account_machines`). After a lab reset the new password is
+  proven the same way in the guest, since Domain Users may not log on to a DC;
+- the DC is the domain's reliable time source (`w32tm /config /reliable:yes`,
+  `LocalClockDispersion` 0, or systemd-timesyncd and ntpd refuse it for its root distance),
+  and VMware Tools' periodic time sync is turned on for the DC only;
 - DNS query logging (`%SystemRoot%\System32\dns\dns.log`) and the DNS Server Analytical log;
-- names outside the domain are forwarded to the DC's gateway (the range firewall), with root
-  hints off;
+- when the DC's gateway is the range's pfSense firewall, names outside the domain are
+  forwarded to it, with root hints off;
 - last, account lockout: 5 attempts, 15 minutes, written into the Default Domain Policy
-  (`GptTmpl.inf`, version raised) so a policy refresh keeps it.
+  (`GptTmpl.inf`, version raised) so a policy refresh keeps it. It also reaches the members'
+  local accounts.
 
-Windows reads the hardware clock as UTC from the reboot after the role install (DC) or the
-domain join (members): `RealTimeIsUniversal`. vSphere keeps a VM's clock in UTC, and a range
-in Eastern was 5 h ahead in UTC before this. Members follow the domain hierarchy. A
-template's `time_source: <node id>` points Ubuntu and Debian VMs (cloud-init,
-systemd-timesyncd) and the pfSense firewall (ntpd) at that node; small-enterprise names dc-01.
+Windows reads the hardware clock as UTC (`RealTimeIsUniversal`): the DC from the reboot after
+its role install, a member from a reboot before its domain join when its clock is more than
+120 s off the worker's (the flag only takes effect at boot), so it joins in step with the DC.
+vSphere keeps a VM's clock in UTC, and a range in Eastern was 5 h ahead in UTC before this.
+Members follow the domain hierarchy. A template's `time_source: <node id>` points Ubuntu and
+Debian VMs (cloud-init, systemd-timesyncd) and the pfSense firewall (ntpd) at that node;
+small-enterprise names dc-01.
 
-The pfSense firewall answers DNS for the range only (`local-zone: "." static`), blocks its own
-DNS to the internet without logging it, and logs the template's pass rules.
+The pfSense firewall answers DNS outside its system domain with NXDOMAIN (`local-zone: "."
+static`), blocks its own DNS to the internet without logging it, and logs the template's pass
+rules.
 
 To check on a new small-enterprise range:
 - `vms[].domain_setup.status` is `ok` and `student`, `student2` are on the Credentials panel;
   `RANGE\student` signs in on ws-01;
-- on dc-01: `Get-ADDefaultDomainPasswordPolicy` shows `LockoutThreshold 5`, and still does
-  after `gpupdate /force`; on ws-01, `net accounts` shows the same threshold. The members'
-  local Administrator now locks after 5 bad passwords too (Windows 11 allows it); watch the
-  template-login check and guest operations;
+- first, lockout: on dc-01 `Get-ADDefaultDomainPasswordPolicy` shows `LockoutThreshold 5`, and
+  still does after `gpupdate /force`; on ws-01, `net accounts` shows the same threshold. Risk:
+  the members' local Administrator (the worker's guest-operations login) may now lock after 5
+  bad passwords, since Windows 11 22H2 and later allow it. Try 5 wrong SMB logons to ws-01 as
+  Administrator from jump-box, then a guest operation as Administrator; if it is refused, the
+  lockout must move to a fine-grained password policy before this is merged;
+- a Student's console list shows ws-01..ws-03 (not dc-01) once `student` is applied;
 - `w32tm /query /source` on dc-01 shows `Local CMOS Clock` and `w32tm /query /status` stratum 1,
   leap indicator 0; on ws-01 the source is dc-01; `Get-Date` on both matches UTC (no 5 h);
 - on jump-box, `timedatectl timesync-status` shows dc-01 as server (systemd-timesyncd
