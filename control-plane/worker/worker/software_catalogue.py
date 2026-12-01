@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import functools
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -50,6 +50,8 @@ class Catalogue:
     entries: dict  # canonical name -> entry dict
     aliases: dict  # lower-case name or alias -> canonical name
     roles: frozenset
+    # lower-case name -> why the catalogue does not install it (a known gap, not a typo)
+    not_installed: dict = field(default_factory=dict)
 
 
 def _key(name: str) -> str:
@@ -77,7 +79,34 @@ def parse(doc: dict) -> Catalogue:
         for alias in [canonical, *(entry.get("aliases") or [])]:
             aliases.setdefault(_key(alias), canonical)
     roles = frozenset(_key(r) for r in doc.get("roles") or [])
-    return Catalogue(entries=entries, aliases=aliases, roles=roles)
+    not_installed = _not_installed(doc.get("not_installed"), aliases, roles)
+    _check_no_windows_role_names(aliases)
+    return Catalogue(entries=entries, aliases=aliases, roles=roles, not_installed=not_installed)
+
+
+def _not_installed(raw, aliases: dict, roles: frozenset) -> dict:
+    """``not_installed``: name -> non-empty reason. A name may be in one list only."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise CatalogueError("software catalogue 'not_installed' is not a mapping of name to reason")
+    out: dict = {}
+    for name, reason in raw.items():
+        key = _key(name)
+        if not key or not isinstance(reason, str) or not reason.strip():
+            raise CatalogueError(f"software catalogue 'not_installed' entry {name!r} needs a reason")
+        if key in aliases or key in roles:
+            raise CatalogueError(f"software catalogue name {name!r} is both installed (or a role) and not_installed")
+        out[key] = " ".join(reason.split())
+    return out
+
+
+def _check_no_windows_role_names(aliases: dict) -> None:
+    """A software name that is also a Windows Server role name would be skipped silently
+    on every Windows Server node (classify: the role step owns it), so refuse it."""
+    clash = sorted(k for k in aliases if _windows_role(k))
+    if clash:
+        raise CatalogueError(f"software catalogue names that are Windows Server role names: {', '.join(clash)}")
 
 
 @functools.lru_cache(maxsize=4)
@@ -118,19 +147,60 @@ def linux_manager(os_name: str) -> str:
     return "dnf" if _key(os_name).startswith(_DNF_PREFIXES) else "apt"
 
 
+def _windows_role(key: str, os_name: str | None = None) -> str | None:
+    """The Windows Server role ``key`` names (on ``os_name``, when given), else None.
+
+    Imported here, not at module level: tests/worker/test_image_layout_import.py loads this
+    file on its own, outside the ``worker`` package."""
+    from . import windows_roles
+
+    if os_name is not None and not windows_roles.is_windows_server(os_name):
+        return None
+    return windows_roles.role_id(key)
+
+
+def classify(name, family: str, os_name: str, catalogue: Catalogue) -> str:
+    """What a ``services`` name is on this VM, one of:
+
+    ``empty``; ``role`` (descriptive, catalogue ``roles``); ``windows_role`` (a Windows
+    Server role, windows_roles.py, which render.py gives Windows Server nodes and
+    vsphere_roles.py installs, so the software step leaves it alone); ``software`` (a
+    catalogue entry); ``not_installed`` (a known gap with a reason); ``unknown``.
+    """
+    key = _key(name)
+    if not key:
+        return "empty"
+    if key in catalogue.roles:
+        return "role"
+    if family == "windows" and _windows_role(key, os_name):
+        return "windows_role"
+    if key in catalogue.aliases:
+        return "software"
+    if key in catalogue.not_installed:
+        return "not_installed"
+    return "unknown"
+
+
 def resolve(services, family: str, os_name: str, catalogue: Catalogue) -> tuple[list[InstallSpec], list[str]]:
     """Install specs for a node's ``services`` on ``family`` (windows | linux), and warnings.
 
-    Role names (dns, iis, ...) are skipped silently. Unknown names, and known names with
-    no install for this OS family, are skipped with a warning. Each name is installed
-    once, in the order given.
+    Role names (dns, iis, ...) and, on Windows Server, Windows Server role names
+    (active_directory, dfs, ...) are skipped silently. ``not_installed`` names are skipped
+    with a warning that gives the reason; unknown names, and known names with no install
+    for this OS family, with a warning. Each name is installed once, in the order given.
     """
     specs: list[InstallSpec] = []
     warnings: list[str] = []
     seen: set[str] = set()
     for raw in services or []:
         key = _key(raw)
-        if not key or key in catalogue.roles:
+        kind = classify(raw, family, os_name, catalogue)
+        if kind in ("empty", "role", "windows_role"):
+            continue
+        if kind == "not_installed":
+            warnings.append(
+                f"software {raw!r} is not installed at deploy time: {catalogue.not_installed[key]}; skipped"
+            )
             continue
         canonical = catalogue.aliases.get(key)
         if canonical is None:
@@ -143,8 +213,15 @@ def resolve(services, family: str, os_name: str, catalogue: Catalogue) -> tuple[
         block = entry.get(family) or {}
         if family == "windows" and block.get("choco"):
             version = block.get("version")
-            specs.append(InstallSpec(canonical, "choco", (str(block["choco"]),), str(version) if version else None,
-                                     offline=is_offline(entry)))
+            specs.append(
+                InstallSpec(
+                    canonical,
+                    "choco",
+                    (str(block["choco"]),),
+                    str(version) if version else None,
+                    offline=is_offline(entry),
+                )
+            )
             continue
         if family == "linux":
             manager = linux_manager(os_name)

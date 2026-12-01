@@ -338,7 +338,18 @@ from the depot through its pfSense WAN.
 - `content/catalogue/software_catalogue.yaml` maps each name (and aliases such as
   `chrome`, `notepad++`, `apache`) to a Chocolatey id for Windows and apt/dnf packages for
   Linux. Role names such as `dns`, `iis`, `dhcp` stay in `services` and are skipped
-  silently; any other unknown name is skipped with a warning in the provision result.
+  silently, and so are Windows Server role names (`active_directory`, `dfs`, ...) on a
+  Windows Server node, which the role step installs. Names in the catalogue's
+  `not_installed` list are skipped with a warning that gives the reason (for example
+  `opensearch`: not served by the depot yet); any other unknown name is skipped with a
+  warning in the provision result. A contract test
+  (`tests/contracts/test_template_services_resolve.py`) fails when a shipped template
+  names something in none of these lists. A release that adds catalogue entries needs a
+  depot prefetch window on site before ranges use them: until the depot has cached a
+  package, its install fails and the range is marked partial (where the name used to be
+  skipped with a warning). The worker refuses a malformed catalogue (for example a
+  `not_installed` entry without a reason) and then skips every software install with a
+  warning, so check a site-edited copy with the contract test first.
   Every package in the catalogue must be mirrored in the depot. The worker container
   reads the file from the `content/catalogue` mount (`TN_SOFTWARE_CATALOGUE`).
 - **Windows**: `choco install <id> -y --no-progress --source <feed>`, one per entry, as

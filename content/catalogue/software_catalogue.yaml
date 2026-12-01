@@ -17,6 +17,12 @@
 #     offline: true | false
 # An entry without a block for the VM's OS family is skipped with a warning.
 #
+# Every `services` name in a shipped range template must be one of: an entry here, a
+# descriptive name (`roles`), a Windows Server role (control-plane/worker/worker/
+# windows_roles.py; on a Windows Server node the role step installs it, so the software
+# step skips it silently), or a `not_installed` name with its reason.
+# tests/contracts/test_template_services_resolve.py fails on any other name.
+#
 # `offline` is about the Windows (Chocolatey) install: true when the package installs
 # with no internet, i.e. its .nupkg embeds the vendor installer (checked by
 # install/lab/roles/tn_prefetch, which flags the others NEEDS-INTERNALIZING) or it is
@@ -35,26 +41,182 @@ roles:
   - ad
   - ad-ds
   - adcs
+  - cron       # in the stock Ubuntu template
   - dhcp
   - dns
   - exchange
   - file
   - ftp
+  - gpo        # Group Policy on the domain controller (ad-ds role)
   - http
   - https
   - iis
+  - imap       # protocol, on Exchange: comes with the Exchange image
   - kerberos
   - ldap
   - mail
+  - modbus_tcp  # protocol the PLC simulator speaks
+  - owa        # comes with the Exchange image
+  - password_hash_sync  # a setting of the (simulated) Entra Connect role
   - print
   - rdp
+  - sftp       # OpenSSH, in the stock template
   - smb
   - smtp
   - sql
   - ssh
+  - tls
   - web
   - winrm
   - wsus
+  # LocalStack's simulated AWS APIs (the localstack name itself is not_installed)
+  - ec2_mock
+  - iam
+  - lambda
+  - s3
+  - sts
+
+# Names the templates use that this catalogue does not install, each with the reason. They
+# stay in `services` and are skipped with a warning that gives the reason ("not installed at
+# deploy time: <reason>"), so a build log says why, and nobody mistakes a known gap for a
+# typo. Moving a name to `software` means: an offline source in the depot, a pinned
+# version where the source is not Ubuntu's archive, and a prefetch window on site.
+not_installed:
+  # The SIEM node (siem01 in medium-enterprise, and the OpenSearch SIEMs elsewhere).
+  # Checked 2026-11-30 against docs.opensearch.org (Debian install, Tools/Beats matrix).
+  opensearch: >-
+    not in Ubuntu's archive (OpenSearch's own apt repository, not mirrored by the depot);
+    from 2.12 its package needs OPENSEARCH_INITIAL_ADMIN_PASSWORD at install and the
+    software step has no per-range secret to give it; and the labs query indices that log
+    shippers must fill, which no build step configures. Needs a SIEM image or deploy-time
+    setup
+  opensearch_dashboards: >-
+    not in Ubuntu's archive (OpenSearch's apt repository, not mirrored by the depot); part
+    of the OpenSearch SIEM, which does not install yet (see opensearch)
+  filebeat: >-
+    not in Ubuntu's archive (Elastic's apt repository, not mirrored by the depot);
+    OpenSearch 1.x-2.x accept only Beats OSS up to 7.12.x (7.12.x with
+    compatibility.override_main_response_version) and no Beats are listed for 3.x, so it
+    must be a pinned OSS build shipping to an OpenSearch that does not install yet (see
+    opensearch)
+  logstash: >-
+    not in Ubuntu's archive (Elastic's apt repository, not mirrored by the depot); no
+    catalogue entry yet
+  elasticsearch: >-
+    not in Ubuntu's archive (Elastic's apt repository, not mirrored by the depot); no
+    catalogue entry yet
+  pcap_capture: >-
+    describes a capture duty, but no build step sets up packet capture on the node (the
+    capture tools it needs are not catalogued yet)
+  syslog: >-
+    describes a log-receiving duty, but no build step configures a syslog listener (rsyslog
+    is in the stock template, unconfigured)
+  rsat: >-
+    on Windows 10/11 RSAT is a Windows capability (Add-WindowsCapability), not a Server
+    role, and no deploy-time step adds it yet
+  # Everything else: named by a template, no offline install decided yet (source, version,
+  # configuration, prefetch): Kali tools, security products, simulators and app stacks.
+  ansible: no catalogue entry yet
+  argocd: no catalogue entry yet
+  arkime: no catalogue entry yet
+  auditd: no catalogue entry yet
+  autopsy: no catalogue entry yet
+  aws_cli: no catalogue entry yet
+  az_cli: no catalogue entry yet
+  azure_ad_mock: no catalogue entry yet
+  azure_app_proxy_sim: no catalogue entry yet
+  azure_arc_sim: no catalogue entry yet
+  azure_keyvault_mock: no catalogue entry yet
+  azurite: no catalogue entry yet
+  bloodhound: no catalogue entry yet
+  burpsuite: no catalogue entry yet
+  chisel: no catalogue entry yet
+  chrony: no catalogue entry yet
+  cloudtrail_ingest: no catalogue entry yet
+  cloudtrail_sim: no catalogue entry yet
+  cobalt_strike: no catalogue entry yet
+  cobalt_strike_sim: no catalogue entry yet
+  consul: no catalogue entry yet
+  containerd: no catalogue entry yet
+  cortex: no catalogue entry yet
+  cowrie: no catalogue entry yet
+  crackmapexec: no catalogue entry yet
+  defender: no catalogue entry yet
+  dionaea: no catalogue entry yet
+  dns_exfil_listener: no catalogue entry yet
+  dns_redirect: no catalogue entry yet
+  docker: no catalogue entry yet
+  dotnet_runtime: no catalogue entry yet
+  dvwa: no catalogue entry yet
+  elasticpot: no catalogue entry yet
+  empire: no catalogue entry yet
+  evebox: no catalogue entry yet
+  falco: no catalogue entry yet
+  falcosidekick: no catalogue entry yet
+  gitlab_ce: no catalogue entry yet
+  gitlab_runner: no catalogue entry yet
+  gophish: no catalogue entry yet
+  greenbone: no catalogue entry yet
+  guacamole: no catalogue entry yet
+  harbor: no catalogue entry yet
+  helm: no catalogue entry yet
+  http_fileserver: no catalogue entry yet
+  impacket: no catalogue entry yet
+  iptables_redirect: no catalogue entry yet
+  java: no catalogue entry yet
+  java_app: no catalogue entry yet
+  jenkins: no catalogue entry yet
+  juice_shop: no catalogue entry yet
+  k3s_agent: no catalogue entry yet
+  k3s_server: no catalogue entry yet
+  k8s_audit_ingest: no catalogue entry yet
+  kubectl: no catalogue entry yet
+  letsencrypt_sim: no catalogue entry yet
+  localstack: no catalogue entry yet
+  log_analytics_agent: no catalogue entry yet
+  metasploit: no catalogue entry yet
+  misp: no catalogue entry yet
+  modsecurity: no catalogue entry yet
+  mysql: no catalogue entry yet
+  mysql_8: no catalogue entry yet
+  nginx_redirect: no catalogue entry yet
+  openplc: no catalogue entry yet
+  openvas: no catalogue entry yet
+  plaso: no catalogue entry yet
+  plc_programming_sim: no catalogue entry yet
+  prowler: no catalogue entry yet
+  proxychains: no catalogue entry yet
+  python_http_server: no catalogue entry yet
+  rdp_gateway: no catalogue entry yet
+  roundcube: no catalogue entry yet
+  rsync: no catalogue entry yet
+  rsyslog: no catalogue entry yet
+  scada_hmi_sim: no catalogue entry yet
+  scapy: no catalogue entry yet
+  scoring_engine: no catalogue entry yet
+  scoutsuite: no catalogue entry yet
+  sigma_rules: no catalogue entry yet
+  sliver: no catalogue entry yet
+  sliver_c2: no catalogue entry yet
+  socat: no catalogue entry yet
+  sonarqube: no catalogue entry yet
+  spamassassin: no catalogue entry yet
+  steampipe: no catalogue entry yet
+  stenographer: no catalogue entry yet
+  suricata: no catalogue entry yet
+  sysmon: no catalogue entry yet
+  tcpreplay: no catalogue entry yet
+  terraform: no catalogue entry yet
+  thehive: no catalogue entry yet
+  tomcat: no catalogue entry yet
+  trivy: no catalogue entry yet
+  veeam_agent: no catalogue entry yet
+  velociraptor_client: no catalogue entry yet
+  velociraptor_server: no catalogue entry yet
+  volatility3: no catalogue entry yet
+  wordpress: no catalogue entry yet
+  yara: no catalogue entry yet
+  zeek: no catalogue entry yet
 
 software:
   # --- Windows desktop / analyst tools (build sheet §5.1, §5.2) -----------------
@@ -143,6 +305,14 @@ software:
     linux: {apt: [bind9, bind9-utils], dnf: [bind, bind-utils]}
   postfix:
     linux: {apt: [postfix], dnf: [postfix]}
+  # IMAP and POP3 beside postfix on the mail servers (medium-enterprise mail01 and others).
+  dovecot:
+    linux: {apt: [dovecot-imapd, dovecot-pop3d], dnf: [dovecot]}
+  # PHP for the nginx web servers: FastCGI (php-fpm). Not the `php` metapackage, whose first
+  # dependency is libapache2-mod-php, which would put Apache on port 80 beside nginx.
+  php:
+    aliases: [php-fpm]
+    linux: {apt: [php-fpm, php-cli], dnf: [php-fpm, php-cli]}
   tcpdump:
     linux: {apt: [tcpdump], dnf: [tcpdump]}
   samba:
