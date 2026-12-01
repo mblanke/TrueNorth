@@ -228,7 +228,7 @@ def test_small_enterprise_is_three_networks_behind_one_firewall():
     zone_names = {z["id"]: z["nodeData"]["label"] for z in zones}
     assert {zone_names[link["target"]["id"]]: link["linkData"]["ip"] for link in links
             if link["source"]["id"] == "fw-01"} == {"mgmt": "10.0.1.1", "srv": "10.0.2.1", "user": "10.0.3.1"}
-    assert sorted(n["id"] for n in nodes) == ["dc-01", "fw-01", "jump-box", "probe-mgmt", "probe-srv", "probe-user", "ws-01", "ws-02", "ws-03"]
+    assert sorted(n["id"] for n in nodes) == ["dc-01", "fw-01", "jump-box", "tn-probe-mgmt", "tn-probe-srv", "tn-probe-user", "ws-01", "ws-02", "ws-03"]
 
 
 @pytest.mark.parametrize("path", FULL_RANGES, ids=lambda p: p.parent.name)

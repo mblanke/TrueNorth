@@ -1,5 +1,10 @@
 # Lab checks — range template `red-vs-blue`
 
+> **Out of scope (update 2026-12-01):** the six `tn-probe-<zone>` VMs (the `.240` of each
+> addressed zone, tag `truenorth-infrastructure`) are TrueNorth's isolation probes, not
+> blue_defend hosts or red targets. Tell both teams before the exercise (see README, "Out of
+> scope"). The template now builds 46 VMs; the tables below predate the probes.
+
 Acceptance checklist for `content/ranges/red-vs-blue/template.yaml` (version "2.0",
 `vm_count: 40`), derived from source at base commit `d5851f6d`. It exists so the
 Monday on-site team can confirm the build is right and know which courses it unlocks.

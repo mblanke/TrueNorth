@@ -18,7 +18,7 @@ templates: it gets its own template, with no ``probe`` flags, from its lab profi
 ``trusted_probe`` sees only the range's account rows, so a probe must also be a host no
 Student administers by another route: no course step names it (a course may say "log on
 to dc01 with the administrator account your instructor assigned"). An existing host that
-qualifies serves; every other zone has a ``probe-<zone>`` VM.
+qualifies serves; every other zone has a ``tn-probe-<zone>`` VM.
 
 What a trusted probe does not settle (stated in the PR, not tested here): a zone graded
 ``isolated`` also needs its permitted exception reachable through the edge and, when the
@@ -47,6 +47,7 @@ from worker.render import render_topology  # noqa: E402
 
 TEMPLATES = sorted((ROOT / "content/ranges").glob("*/template.yaml"))
 RANGE_ID = "abcdef12-3456-7890-abcd-ef1234567890"
+PROBE_TAG = "truenorth-infrastructure"
 PROBE_SPECS = {"cores": 1, "memory_mb": 1024, "disk_gb": 32}  # disk: the ubuntu-2404 golden's (never shrunk)
 # Port-mirror destinations where every NIC is a sensor's monitor NIC with no address: not
 # security zones (owner decision 2026-12-01, range_isolation.mirror_only), stated with the
@@ -200,22 +201,31 @@ def test_no_course_step_names_a_probe_node(path):
 
 @pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)
 def test_added_probe_vms_are_minimal_and_invisible_to_scenarios(path):
-    """A ``probe-<zone>`` VM: the ubuntu-2404 golden at its smallest, one staff-only login,
-    no services, no tags (scenarios find hosts by tag, hostname and address), its address
-    inside its zone's CIDR."""
+    """A ``tn-probe-<zone>`` VM: the ubuntu-2404 golden at its smallest, one staff-only login,
+    no services, its address inside its zone's CIDR, and labelled TrueNorth infrastructure,
+    out of scope (owner decision 2026-12-01: Students attacking a zone see it): its name,
+    its description, and one tag no scenario targets (scenarios find hosts by tag,
+    hostname and address)."""
     template = _load(path)
     cidrs = {v["name"]: ipaddress.ip_network(v["cidr"]) for v in template["network"]["vlans"]}
     specs, _ = account_rules.parse(template, tenant_id=None)
-    for node in template.get("nodes") or []:
-        if not str(node["id"]).startswith("probe-"):
-            continue
-        assert node["id"] == f"probe-{node['vlan']}"
+    probes = [n for n in template.get("nodes") or [] if n.get("role") == "probe" or "probe-" in str(n["id"])]
+    for node in probes:
+        assert node["id"] == f"tn-probe-{node['vlan']}"
         assert node.get("probe") is True and node["os"] == "ubuntu-2404" and node.get("role") == "probe"
         assert node.get("specs") == PROBE_SPECS
-        assert not node.get("tags") and not node.get("services") and not node.get("interfaces")
+        assert node["name"].startswith("TrueNorth Isolation Probe")
+        assert node["description"].startswith("TrueNorth isolation probe, out of scope")
+        assert node.get("tags") == [PROBE_TAG] and not node.get("services") and not node.get("interfaces")
         assert ipaddress.ip_address(node["ip"]) in cidrs[node["vlan"]]
         mine = [a for a in specs if a.machine == node["id"]]
         assert [(a.username, a.generate, a.student_visible) for a in mine] == [("ubuntu", True, False)]
+
+
+def test_no_scenario_or_course_targets_the_probe_tag_or_a_probe_vm():
+    texts = [p.read_text(encoding="utf-8") for p in sorted((ROOT / "content/scenarios").rglob("*.yaml"))]
+    texts += [p.read_text(encoding="utf-8") for p in sorted((ROOT / "content/courses").glob("*.yaml"))]
+    assert texts and not [t for t in texts if PROBE_TAG in t or "tn-probe-" in t]
 
 
 @pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)

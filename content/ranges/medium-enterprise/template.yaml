@@ -143,38 +143,47 @@ nodes:
   # An existing host serves only if it is single-homed, its accounts are all staff-only
   # and no course step names it (a course may hand Students its admin login);
   # no host here qualifies, so every zone gets its own probe;
-  # each probe-<zone> VM is minimal: one staff login, no services, no tags (no scenario
-  # targets it), an address nothing else uses.
-  - id: probe-corporate
-    name: Isolation Probe (corporate)
+  # each tn-probe-<zone> VM is minimal: one staff login, no services, the zone's .240, and
+  # labelled TrueNorth infrastructure, out of scope (its one tag, truenorth-infrastructure,
+  # is one no scenario targets; guest hostname tn-probe-<zone> with - for _).
+  - id: tn-probe-corporate
+    name: TrueNorth Isolation Probe (corporate)
     role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
     os: ubuntu-2404
     vlan: corporate
     ip: "10.10.100.240"
     probe: true
     specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
 
-  - id: probe-servers
-    name: Isolation Probe (servers)
+  - id: tn-probe-servers
+    name: TrueNorth Isolation Probe (servers)
     role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
     os: ubuntu-2404
     vlan: servers
     ip: "10.10.200.240"
     probe: true
     specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
 
-  - id: probe-dmz
-    name: Isolation Probe (dmz)
+  - id: tn-probe-dmz
+    name: TrueNorth Isolation Probe (dmz)
     role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
     os: ubuntu-2404
     vlan: dmz
     ip: "10.10.30.240"
     probe: true
     specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
 
-  - id: probe-management
-    name: Isolation Probe (management)
+  - id: tn-probe-management
+    name: TrueNorth Isolation Probe (management)
     role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
     os: ubuntu-2404
     vlan: management
     ip: "10.10.40.240"
@@ -197,7 +206,7 @@ accounts:
   - { machine: siem01, username: analyst, generate: true, role: user, student_visible: true,
       notes: "Student analyst login to the SIEM host (OS account; OpenSearch logins are scenario content)" }
   # The isolation probes' login (staff only: a re-probe from them may certify isolation).
-  - { machine: probe-corporate, username: ubuntu, generate: true, role: admin, student_visible: false }
-  - { machine: probe-servers, username: ubuntu, generate: true, role: admin, student_visible: false }
-  - { machine: probe-dmz, username: ubuntu, generate: true, role: admin, student_visible: false }
-  - { machine: probe-management, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-corporate, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-servers, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-dmz, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-management, username: ubuntu, generate: true, role: admin, student_visible: false }

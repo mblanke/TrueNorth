@@ -1,5 +1,11 @@
 # Lab checks — `red-team` range template
 
+> **Out of scope (update 2026-12-01):** `tn-probe-target_corp`, `tn-probe-target_dmz`,
+> `tn-probe-target_db`, `tn-probe-attacker_infra` and `tn-probe-pivot_network` (the `.240` of
+> each zone, hostnames with `-` for `_`, tag `truenorth-infrastructure`) are TrueNorth's
+> isolation probes, not targets. Tell Students before the exercise: they show up in scans
+> and are out of scope (see README, "Out of scope"). The tables below predate them.
+
 Acceptance checklist for `content/ranges/red-team/template.yaml`, derived from source only.
 Base commit: `d5851f6d` (2026-11-07). Every claim is labelled:
 

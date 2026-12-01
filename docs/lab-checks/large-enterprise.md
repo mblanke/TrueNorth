@@ -76,7 +76,7 @@ Stale metadata: `resource_totals.total_vms: 54` (`template.yaml:592`) does not m
 (cores, memory, disk) are OBSERVED as written but not independently recomputed — treat them as
 UNKNOWN until a build measures them.
 
-*Update 2026-11-30:* six isolation probe VMs (`probe-<zone>`) make it 56, and `erp01` and
+*Update 2026-11-30:* six isolation probe VMs (`tn-probe-<zone>`) make it 56, and `erp01` and
 `arc01` are `probe: true`; `resource_totals` now sums the node specs (56 VMs, 148 cores,
 381 GB, 7542 GB). See the template's "Isolation probes" comment.
 

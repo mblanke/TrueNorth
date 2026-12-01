@@ -122,7 +122,7 @@ VLANs, nodes (each node's image, IP and NICs), firewall rules and accounts; `vm_
 is the VM count the nodes build (contract-tested in
 `tests/contracts/test_template_vm_count.py`). Every shipped template marks one
 `probe: true` node per addressed zone (an existing staff-only host no course names, or a small
-`probe-<zone>` VM), so a
+`tn-probe-<zone>` VM, labelled TrueNorth infrastructure and out of scope), so a
 staff re-probe after the build can certify its isolation
 (`tests/contracts/test_template_isolation_probes.py`, runbook §7). Templates carry no provisioning-time or
 host-requirement data.
@@ -141,7 +141,7 @@ host-requirement data.
 | `dc-01` | windows-server-2022 | 10.0.2.10 |
 | `ws-01`…`ws-03` | windows-11 | 10.0.3.10–.12 |
 | `fw-01` | pfsense | 10.0.1.1 (one NIC per VLAN) |
-| `probe-mgmt`, `probe-srv`, `probe-user` | ubuntu-2404 | 10.0.1.240, 10.0.2.240, 10.0.3.240 (isolation probes) |
+| `tn-probe-mgmt`, `tn-probe-srv`, `tn-probe-user` | ubuntu-2404 | 10.0.1.240, 10.0.2.240, 10.0.3.240 (isolation probes) |
 
 #### Medium Enterprise (`medium-enterprise`) — v1.0, 12 nodes (no `vm_count`)
 
@@ -161,7 +161,7 @@ host-requirement data.
 | `ws01`, `ws02` | windows-11 | 10.10.100.10, .11 |
 | `siem01` | ubuntu-2404 | 10.10.40.10 |
 | `fw01` | pfsense | 10.10.40.1 |
-| `probe-<zone>` (one per VLAN) | ubuntu-2404 | `.240` of each VLAN (isolation probes) |
+| `tn-probe-<zone>` (one per VLAN) | ubuntu-2404 | `.240` of each VLAN (isolation probes) |
 
 #### Large Enterprise (`large-enterprise`) — v1.0, 56 VMs
 

@@ -22,6 +22,18 @@ every course exists as a node id in that course's template — it passes at the 
 README documents (104 passed, 8 xfailed: the 8 xfail is the checklist-files check, which
 waits on the sibling commits).
 
+## Out of scope: TrueNorth isolation probes (instructors, read this)
+
+Every shipped template has small VMs named `tn-probe-<zone>` (guest hostname with `-` for
+`_`, address `.240` of the zone), tagged `truenorth-infrastructure`, with the description
+"TrueNorth isolation probe, out of scope". They are TrueNorth's own instruments for
+certifying that the range is isolated, not part of any exercise. **They are out of scope:
+Students do not attack, log in to or report them**, including in red-team and red-vs-blue,
+where they show up in scans. A Student who finds one has found nothing; tell them so.
+Their only login is staff-only. Three existing hosts also serve as probes and stay in
+scope as normal: soc-training `staging01`, large-enterprise `erp01` and `arc01` (no course names
+them).
+
 ## Summary
 
 All 104 course files in `content/courses/` (the count the schema test asserts,

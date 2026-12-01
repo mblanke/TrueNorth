@@ -13,7 +13,7 @@ service *names* only, so every port is UNKNOWN.
 
 All values OBSERVED from `content/ranges/cloud-security/template.yaml` (node blocks,
 lines 62–271). 16 nodes; `vm_count: 16` (template.yaml:11). *Update 2026-11-30:* five
-isolation probe VMs (`probe-<zone>`, one per VLAN: no services, staff-only) make it 21;
+isolation probe VMs (`tn-probe-<zone>`, one per VLAN: no services, staff-only) make it 21;
 this checklist's tables below predate them.
 
 | id | OS | role | IP | VLAN | services declared |
