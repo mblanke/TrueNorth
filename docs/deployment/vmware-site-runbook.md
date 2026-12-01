@@ -941,12 +941,13 @@ in `vms[].domain_setup`):
 - DNS query logging (`%SystemRoot%\System32\dns\dns.log`) and the DNS Server Analytical log;
 - when the DC's gateway is the range's pfSense firewall (else `dns_forwarder: skipped`), names outside the domain are
   forwarded to it, with root hints off;
-- last, account lockout for Students only (ADR 0022 §6): every `role: user` domain user is
-  put in the group `TrueNorth Students`, and a fine-grained password policy
+- last, account lockout for Students only (ADR 0022 §6): every Student-visible `role: user`
+  domain user is put in the group `TrueNorth Students`, and a fine-grained password policy
   (`TrueNorth Students lockout`: 5 attempts, 15 minutes) applies to that group. The Default
   Domain Policy keeps threshold 0, so the domain and local Administrators TrueNorth manages the
-  VMs with never lock. A course step that reads `Get-ADDefaultDomainPasswordPolicy` sees 0:
-  read `Get-ADUserResultantPasswordPolicy student` (or `Get-ADFineGrainedPasswordPolicy`).
+  VMs with never lock. The group may read the policy object. A course step that reads
+  `Get-ADDefaultDomainPasswordPolicy` sees 0: it must read the Student's resultant policy
+  (`Get-ADUserResultantPasswordPolicy student`, or the policy object over LDAP from jump-box).
 
 Windows reads the hardware clock as UTC (`RealTimeIsUniversal`): the DC from the reboot after
 its role install, a member from a reboot before its domain join when its clock is more than
@@ -964,8 +965,10 @@ To check on a new small-enterprise range:
 - `vms[].domain_setup.status` is `ok` and `student`, `student2` are on the Credentials panel;
   `RANGE\student` signs in on ws-01;
 - lockout: on dc-01 `Get-ADUserResultantPasswordPolicy student` shows `LockoutThreshold 5`,
-  `Get-ADDefaultDomainPasswordPolicy` still 0; 5 wrong passwords lock `student2`, and guest
-  operations as Administrator still work after 5 wrong SMB logons to ws-01 as Administrator;
+  `Get-ADDefaultDomainPasswordPolicy` still 0, and `net accounts` on ws-01 shows threshold 0
+  (Never); signed in as `student`, the same resultant-policy read works (the group's read
+  right); 5 wrong passwords lock `student2`; guest operations as Administrator still work after
+  5 wrong SMB logons to ws-01 as Administrator;
 - a Student's console list shows ws-01..ws-03 (not dc-01) once `student` is applied;
 - `w32tm /query /source` on dc-01 shows `Local CMOS Clock` and `w32tm /query /status` stratum 1,
   leap indicator 0; on ws-01 the source is dc-01; `Get-Date` on both matches UTC (no 5 h);

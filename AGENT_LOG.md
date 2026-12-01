@@ -489,3 +489,15 @@
 - Overlaps: #615 (catalogue, vsphere_api), #617 (pfsense_config), #618 (template), #620
   (vsphere_roles, vsphere_api, vsphere_guest).
 
+## 2026-12-01 evening (Mac) — PR #623 after the owner's decisions (ADR 0022, PR #624)
+
+- Lockout moved out of the Default Domain Policy: a fine-grained password policy on the group
+  `TrueNorth Students` (Student-visible `role: user` domain users only; the group may read it).
+  Administrators and staff accounts can never lock. Courses that read the default domain
+  policy see 0 and need rewording to the Student's resultant policy (owner question on #623).
+- ADR 0022's generic Student login (credential service, wiki, record-my-password, no Student
+  rotation) is a follow-up PR; #623 keeps generated passwords until then. How one generic
+  login covers `student` and `student2` is an open owner question.
+- The Student console change (workstations instead of dc-01) waits for the owner's approval.
+- Next: the follow-up PR for ADR 0022; site checks in runbook §7.5.
+

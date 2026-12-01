@@ -29,8 +29,8 @@ def _decode(arguments: str) -> str:
     return base64.b64decode(arguments.rsplit(" ", 1)[1]).decode("utf-16-le")
 
 
-def _acct(name: str, pw: str, admin: bool = False) -> guest.RangeAccount:
-    return guest.RangeAccount(name, guest.Secret(pw), admin)
+def _acct(name: str, pw: str, admin: bool = False, student: bool = False) -> guest.RangeAccount:
+    return guest.RangeAccount(name, guest.Secret(pw), admin, student_visible=student)
 
 
 def _dc(**over) -> dict:
@@ -43,8 +43,8 @@ def _dc(**over) -> dict:
         "_guest": guest.GuestCredentials("windows", "Administrator", guest.Secret(ADMIN_PW)),
         "_accounts": [
             _acct("Administrator", ADMIN_PW, True),
-            _acct("student", STUDENT_PW),
-            _acct("student2", SECOND_PW),
+            _acct("student", STUDENT_PW, student=True),
+            _acct("student2", SECOND_PW, student=True),
             _acct("helpdesk", "Helpdesk-Pass-4!", True),
             _acct("RANGE\\bad", "Bad-Pass-5!"),
             _acct("a-name-longer-than-twenty", "Long-Pass-6!"),
@@ -178,10 +178,13 @@ def test_the_user_script_creates_or_resets_then_proves_the_password():
     assert "Set-ADAccountPassword -Identity $u -Reset -NewPassword $pw" in student  # a retried build
     assert "ValidateCredentials($name, $plain)" in student
     assert "Remove-Item -LiteralPath $f" in student.split("finally")[-1]
-    assert "if ($false) { Add-ADGroupMember -Identity 'Domain Admins'" in student
-    assert "if ($true) { Add-ADGroupMember -Identity 'Domain Admins'" in helpdesk
+    assert "if ($false -and -not (Get-ADGroupMember -Identity 'Domain Admins'" in student
+    assert "if ($true -and -not (Get-ADGroupMember -Identity 'Domain Admins'" in helpdesk
     # A Student (role: user) joins the lockout policy's group; an admin never does (ADR 0022 §6).
-    assert "if (-not ($false)) {" in student and "if (-not ($true)) {" in helpdesk
+    assert "if ($true) {  # a Student" in student and "if ($false) {  # a Student" in helpdesk
+    assert "Unlock-ADAccount -Identity $u" in student  # a rebuild over a locked Student account
+    # Retried builds: membership is checked before it is added (no "already a member" failure).
+    assert "if (-not (Get-ADGroupMember -Identity $group | Where-Object" in student
     assert (
         f"$group = '{ds.STUDENTS_GROUP}'" in student and "Add-ADGroupMember -Identity $group -Members $name" in student
     )
@@ -204,6 +207,10 @@ def test_the_domain_settings_script():
     assert "-LockoutThreshold 5 -LockoutDuration (New-TimeSpan -Minutes 15)" in script
     assert "Add-ADFineGrainedPasswordPolicySubject -Identity $pso -Subjects $group" in script
     assert "-MinPasswordAge 0" in script  # Students may change the generic password (ADR 0022 §4)
+    assert "-MaxPasswordAge (New-TimeSpan -Days 3650) -PasswordHistoryCount 0" in script
+    assert "Set-ADFineGrainedPasswordPolicy -Identity $pso -LockoutThreshold 5" in script  # a retried build
+    assert "if (-not (Get-ADFineGrainedPasswordPolicySubject -Identity $pso | Where-Object" in script
+    assert 'dsacls.exe $dn /G "$($d.NetBIOSName)\\$group`:GR"' in script  # Students read their policy
     for never in ("Set-ADDefaultDomainPasswordPolicy", "GptTmpl", "SYSVOL", "gpupdate"):
         assert never not in script
     assert script.index("w32tm") < script.index("Set-DnsServerDiagnostics") < script.index("FineGrained")
@@ -280,9 +287,8 @@ def test_no_pfsense_gateway_means_no_forwarder_and_says_so():
     assert "$gw = ''" in dict(s.ran)["domain-settings"]
 
 
-@pytest.mark.parametrize("code", [54])
-def test_a_student_not_in_the_lockout_group_is_not_reported(code):
-    s = FakeSession({"domain-user:student": [code]})
+def test_a_student_not_in_the_lockout_group_is_not_reported():
+    s = FakeSession({"domain-user:student": [54]})
     out = ds.run(_session_for(s), _plan(), 100)
     assert "student" not in out["users"] and "group (no lockout for it)" in out["detail"]
 
@@ -291,3 +297,11 @@ def test_a_dc_with_no_other_accounts_still_gets_its_settings():
     s = FakeSession()
     out = ds.run(_session_for(s), _plan(_accounts=[_acct("Administrator", ADMIN_PW, True)]), 100)
     assert out["status"] == "ok" and out["users"] == [] and s.labels() == ["role-setup-init", "domain-settings"]
+
+
+def test_a_staff_role_user_account_on_the_dc_is_never_made_lockable():
+    """ADR 0022 §6: lockout for Student logins only. A role: user account that is not
+    Student-visible (a probe or scoring login) stays out of the group."""
+    staff = _acct("scorer", "Scorer-Pass-7!")
+    script = ds.user_command(staff).arguments
+    assert "if ($false) {  # a Student" in _decode(script)

@@ -42,10 +42,22 @@ def load(session: Session, range_id: str) -> dict[str, list[RangeAccount]]:
     """Machine (node id) -> its accounts."""
     with session() as db:
         rows = db_ops.range_accounts(db, range_id)
+        try:  # which are Students' (ADR 0022 §6: only those are ever made lockable)
+            visible = db_ops.range_account_visibility(db, range_id)
+        except Exception:  # noqa: BLE001 — unknown: treated as staff, so nothing is made lockable
+            logger.warning("range %s: account visibility not read; no account is made lockable", range_id)
+            visible = {}
     out: dict[str, list[RangeAccount]] = {}
     for machine, username, password, role in rows:
         if password:
-            out.setdefault(str(machine), []).append(RangeAccount(username, Secret(password), role == "admin"))
+            out.setdefault(str(machine), []).append(
+                RangeAccount(
+                    username,
+                    Secret(password),
+                    role == "admin",
+                    student_visible=visible.get((str(machine), str(username))) is True,
+                )
+            )
     return out
 
 

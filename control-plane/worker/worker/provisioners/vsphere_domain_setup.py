@@ -11,7 +11,8 @@ promotion, its reboot and the DomainRole check), before the members join, as the
 Administrator (``_guest``; the domain's Administrator since the promotion):
 
 1. **domain users**: every other account the template declares on the DC (``_accounts``:
-   ``role: user`` -> Domain Users only; ``role: admin`` -> also Domain Admins). One at a time,
+   ``role: user`` -> Domain Users; ``role: admin`` -> also Domain Admins; a Student-visible
+   ``role: user`` account -> also ``STUDENTS_GROUP``, the lockout policy's). One at a time,
    the password delivered by VMware guest **file transfer** into ``C:\\TrueNorth\\deploy``
    (Administrators and SYSTEM only), read and deleted by ``USER_SCRIPT``, never on a command
    line; created (or, on a retried build, reset and enabled), then proven by
@@ -25,11 +26,12 @@ Administrator (``_guest``; the domain's Administrator since the promotion):
    and the DNS Server Analytical log; when the DC's gateway is a pfSense firewall of the range (which
    answers for the range only), names outside the domain are forwarded to it with root hints
    off; last, account lockout (``LOCKOUT``) as a fine-grained password policy (``PSO_NAME``)
-   on the Students group (``STUDENTS_GROUP``, every ``role: user`` domain user; ADR 0022 §6).
-   The Default Domain Policy keeps threshold 0, so the accounts TrueNorth manages the VMs with
-   (the domain and local Administrators) never lock; a course reading
-   ``Get-ADDefaultDomainPasswordPolicy`` sees 0 and must read
-   ``Get-ADUserResultantPasswordPolicy`` for a Student instead.
+   on the Students group (``STUDENTS_GROUP``: Student-visible ``role: user`` domain users only;
+   ADR 0022 §6), readable by that group. The Default Domain Policy keeps threshold 0, so the
+   accounts TrueNorth manages the VMs with (the domain and local Administrators, any staff
+   account) never lock; a course reading ``Get-ADDefaultDomainPasswordPolicy`` sees 0 and
+   must read the Student's resultant policy (``Get-ADUserResultantPasswordPolicy``, or the
+   policy object by LDAP) instead.
 
 The provisioner then turns on VMware Tools' periodic time sync for the DC
 (vsphere_api._setup_domains): the DC follows its host's clock and the domain follows the DC.
@@ -98,19 +100,24 @@ try {
       Set-ADAccountPassword -Identity $u -Reset -NewPassword $pw
       Set-ADUser -Identity $u -PasswordNeverExpires $true -ChangePasswordAtLogon $false
       Enable-ADAccount -Identity $u
+      Unlock-ADAccount -Identity $u  # a rebuild over a Student account left locked
     } else {
       New-ADUser -Name $name -SamAccountName $name -UserPrincipalName "$name@$($d.DNSRoot)" -AccountPassword $pw `
         -Enabled $true -PasswordNeverExpires $true -ChangePasswordAtLogon $false -Description 'TrueNorth range account'
     }
-    if (__ADMIN__) { Add-ADGroupMember -Identity 'Domain Admins' -Members $name }
+    if (__ADMIN__ -and -not (Get-ADGroupMember -Identity 'Domain Admins' | Where-Object { $_.SamAccountName -eq $name })) {
+      Add-ADGroupMember -Identity 'Domain Admins' -Members $name
+    }
   } catch { exit 51 }
-  if (-not (__ADMIN__)) {  # a Student: the lockout policy's group (ADR 0022 §6)
+  if (__STUDENT__) {  # a Student's login (ADR 0022 §6): the lockout policy's group
     try {
       $group = '__GROUP__'
       if (-not (Get-ADGroup -Filter "Name -eq '$group'")) {
         New-ADGroup -Name $group -GroupScope Global -GroupCategory Security -Description 'TrueNorth range Students (lockout policy)'
       }
-      Add-ADGroupMember -Identity $group -Members $name
+      if (-not (Get-ADGroupMember -Identity $group | Where-Object { $_.SamAccountName -eq $name })) {
+        Add-ADGroupMember -Identity $group -Members $name
+      }
     } catch { exit 54 }
   }
   Add-Type -AssemblyName System.DirectoryServices.AccountManagement
@@ -166,14 +173,21 @@ try {
   $pso = '__PSO__'
   if (-not (Get-ADFineGrainedPasswordPolicy -Filter "Name -eq '$pso'")) {
     New-ADFineGrainedPasswordPolicy -Name $pso -Precedence 10 -ComplexityEnabled $true -MinPasswordLength 7 `
-      -MinPasswordAge 0 -MaxPasswordAge 0 -PasswordHistoryCount 0 -ReversibleEncryptionEnabled $false `
+      -MinPasswordAge 0 -MaxPasswordAge (New-TimeSpan -Days 3650) -PasswordHistoryCount 0 -ReversibleEncryptionEnabled $false `
       -LockoutThreshold __COUNT__ -LockoutDuration (New-TimeSpan -Minutes __DURATION__) `
       -LockoutObservationWindow (New-TimeSpan -Minutes __WINDOW__)
   } else {
     Set-ADFineGrainedPasswordPolicy -Identity $pso -LockoutThreshold __COUNT__ `
       -LockoutDuration (New-TimeSpan -Minutes __DURATION__) -LockoutObservationWindow (New-TimeSpan -Minutes __WINDOW__)
   }
-  Add-ADFineGrainedPasswordPolicySubject -Identity $pso -Subjects $group
+  if (-not (Get-ADFineGrainedPasswordPolicySubject -Identity $pso | Where-Object { $_.Name -eq $group })) {
+    Add-ADFineGrainedPasswordPolicySubject -Identity $pso -Subjects $group
+  }
+  # Students may read the policy that applies to them (the Password Settings Container is
+  # Domain Admins only by default), so a course step can read its lockout threshold.
+  $dn = (Get-ADFineGrainedPasswordPolicy -Identity $pso).DistinguishedName
+  & dsacls.exe $dn /G "$($d.NetBIOSName)\$group`:GR" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'dsacls' }
   $p = Get-ADFineGrainedPasswordPolicy -Identity $pso
   if ($p.LockoutThreshold -ne __COUNT__ -or -not (Get-ADFineGrainedPasswordPolicySubject -Identity $pso |
       Where-Object { $_.Name -eq $group })) { throw 'lockout' }
@@ -253,6 +267,7 @@ def user_command(acct: guest.RangeAccount) -> guest.GuestCommand:
         wait=str(AD_WAIT),
         name=products._q(acct.username),
         admin="$true" if acct.admin else "$false",
+        student="$true" if acct.student_visible and not acct.admin else "$false",
         group=STUDENTS_GROUP,
     )
     return products.command(f"domain-user:{acct.username}", script, {0, *USER_CODES})

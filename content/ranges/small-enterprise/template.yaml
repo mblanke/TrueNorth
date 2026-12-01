@@ -153,9 +153,9 @@ accounts:
   # locks an account after 5 bad passwords): the Student's own standard account, and a
   # second one for exercises that act on another user's account (a lockout, an access denial).
   # ADR 0022: Student-visible accounts take the site's generic Student login (installer
-  # setting): the first its username ("student" by default), the second that username with
-  # "2", both its password. Until the credential service implements ADR 0022, they are
-  # generated per range like any other account.
+  # setting). How one generic login covers two accounts is not decided yet (proposed: the
+  # second is the generic username with "2", same password; owner question on PR #623).
+  # Until the credential service implements ADR 0022, they are generated per range.
   - { machine: dc-01, username: student, generate: true, role: user, student_visible: true,
       notes: "Your domain account: sign in to ws-01, ws-02 and ws-03 as RANGE\\student" }
   - { machine: dc-01, username: student2, generate: true, role: user, student_visible: true,

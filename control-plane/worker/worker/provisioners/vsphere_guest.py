@@ -122,6 +122,7 @@ class RangeAccount:
     password: Secret = field(repr=False)
     admin: bool = False
     groups: tuple[str, ...] = ()  # Linux supplementary groups (the template's ``groups``)
+    student_visible: bool = False  # a Student's login (ADR 0022): only these are ever made lockable
 
 
 WINDOWS_ADMIN = "administrator"

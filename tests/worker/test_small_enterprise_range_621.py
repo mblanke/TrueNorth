@@ -206,3 +206,25 @@ def test_every_template_renders_and_its_firewalls_config_fits(path):
                 time_servers=vm.get("ntp_servers"),
             )
             assert len(pf.encode(cfg.xml)) < pf.MAX_GUESTINFO
+
+
+def test_load_marks_student_logins_and_treats_unknown_visibility_as_staff(monkeypatch):
+    """ADR 0022 §6: only Student logins are ever made lockable (vsphere_domain_setup)."""
+    from contextlib import nullcontext
+
+    rows = [("dc-01", "student", "Pw-1!aaaa", "user"), ("dc-01", "scorer", "Pw-2!bbbb", "user")]
+    monkeypatch.setattr(range_accounts.db_ops, "range_accounts", lambda db, rid: rows)
+    monkeypatch.setattr(
+        range_accounts.db_ops,
+        "range_account_visibility",
+        lambda db, rid: {("dc-01", "student"): True, ("dc-01", "scorer"): False},
+    )
+    got = {a.username: a.student_visible for a in range_accounts.load(lambda: nullcontext(None), RANGE_ID)["dc-01"]}
+    assert got == {"student": True, "scorer": False}
+
+    def broken(db, rid):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(range_accounts.db_ops, "range_account_visibility", broken)
+    got = {a.username: a.student_visible for a in range_accounts.load(lambda: nullcontext(None), RANGE_ID)["dc-01"]}
+    assert got == {"student": False, "scorer": False}
