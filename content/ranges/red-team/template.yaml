@@ -35,23 +35,6 @@ network:
       description: "Pivot and lateral movement network"
 
   firewall_rules:
-    # DNS to the range's DC (t-dc01) from every zone that has no other rule for it (owner
-    # decision 2026-12-01). First, so no deny below can shadow it: the isolation check
-    # asks the range's own DNS server before an external name's silence counts as proof
-    # (worker/range_isolation.py range_dns). Port 53 only (TCP and UDP), to the DC's zone:
-    # rules name zones, not hosts, so it also reaches any other DNS service there.
-    - name: dns-to-dc-target-dmz
-      src: target_dmz
-      dst: target_corp
-      ports: [53]
-      action: allow
-      note: "target_dmz resolves names through the range DC (t-dc01)"
-    - name: dns-to-dc-attacker-infra
-      src: attacker_infra
-      dst: target_corp
-      ports: [53]
-      action: allow
-      note: "attacker_infra resolves names through the range DC (t-dc01)"
     - name: internet-to-dmz
       src: attacker_infra
       dst: target_dmz

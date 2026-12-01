@@ -137,7 +137,7 @@ class TestSocTrainingEdge:
 class TestUpstreamFirewall:
     """Owner decision 2026-12-01: large-enterprise's OT cell firewall (ot-fw01) gets a NIC on
     corporate_lan flagged ``upstream``: its WAN, NATed, default route via fw01's address
-    there. Out of the cell only what the template's rules pass (DNS to the DC, then
+    there. Out of the cell only DNS to ot-fw01 itself and the depot (the template's
     ot-isolation) and the depot; nothing in."""
 
     def _ot(self, depot: str = "10.30.32.10") -> tuple[pf.PfsenseConfig, ET.Element]:
@@ -165,8 +165,7 @@ class TestUpstreamFirewall:
         passes = [(r.findtext("descr").split(":")[0], r.findtext("protocol"), r.findtext("destination/port"),
                    r.findtext("destination/address") or r.findtext("destination/network"))
                   for r in rules if r.findtext("type") == "pass"]
-        assert passes == [("ot_scada", "tcp/udp", "53", "(self)"), ("ot_scada", "tcp", "TN_DEPOT_PORTS", "TN_DEPOT"),
-                          ("dns-to-dc-ot-scada", "tcp/udp", "53", "10.50.101.0/24")]
+        assert passes == [("ot_scada", "tcp/udp", "53", "(self)"), ("ot_scada", "tcp", "TN_DEPOT_PORTS", "TN_DEPOT")]
         blocks = [r.findtext("descr") for r in rules if r.findtext("type") == "block"]
         assert blocks and blocks[0].startswith("ot-isolation")  # the rest of corporate_lan stays shut
         assert root.findtext("aliases/alias[name='TN_DEPOT']/address") == "10.30.32.10"
@@ -176,7 +175,7 @@ class TestUpstreamFirewall:
         cfg = pf.build_config(_firewall(rng), networks=rng["networks"],
                               rules=rng["template"]["network"]["firewall_rules"], depot_host="10.30.32.10")
         root = ET.fromstring(cfg.xml)
-        assert not _rule(root, "dns-to-dc-ot-scada") and not _rule(root, "ot-isolation")
+        assert not _rule(root, "ot-isolation")  # its source zone is not on fw01
         assert [r.findtext("descr") for r in _rules(root) if r.find("floating") is not None] == [
             "TrueNorth: range -> depot only", "TrueNorth: nothing else leaves the range"]
         assert cfg.notes == []

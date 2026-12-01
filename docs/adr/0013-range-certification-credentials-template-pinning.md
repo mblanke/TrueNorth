@@ -72,7 +72,7 @@ Not ported: the guard hook and file-based approvals (TrueNorth has RBAC and an a
   - A re-probe is stored next to the build's run, and both stay in the record. It can lower the verdict, but it can raise it only when every zone was measured from a `probe: true` VM using a staff-only account.
   - In `enforce`, a range that is not proven isolated is also powered off.
   - *Decided 2026-12-01 (owner):* a port-mirror destination is not a zone when every NIC on it is a sensor's capture NIC holding no address (the build records `monitor` on those NICs). It is named with the verdict, like the noise network (RSPAN transport networks are skipped silently). An address VMware Tools reports in its CIDR, or a missing CIDR, keeps it a zone, as does any output without that positive evidence.
-  - *Decided 2026-12-01 (owner):* every shipped template marks one trusted probe per zone (an existing staff-only host no course names, or a `tn-probe-<zone>` VM), and opens DNS to the range DC from every zone so the external-name check can be proven.
+  - *Decided 2026-12-01 (owner):* every shipped template marks one trusted probe per zone (an existing staff-only host no course names, or a `tn-probe-<zone>` VM), and each zone's DNS precondition asks the zone's own gateway resolver (pfSense/OPNsense: `<hostname>.range.local`), not a domain controller, so no firewall rule changes for it (a first decision to open DNS to the DC was withdrawn the same day: the courses describe the ranges without it).
   - The evidence is "as measured from <VM> using <account class>". Whoever controls a guest can fake its probes.
   - *Re-review of #267:*
     - A re-probe VM is trusted only if its node is `probe: true`, the login is staff-only, and no account on that node is Student-visible.

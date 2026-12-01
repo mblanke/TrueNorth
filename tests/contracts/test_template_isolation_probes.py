@@ -20,9 +20,9 @@ Student administers by another route: no course step names it (a course may say 
 to dc01 with the administrator account your instructor assigned"). An existing host that
 qualifies serves; every other zone has a ``tn-probe-<zone>`` VM.
 
-What a trusted probe does not settle (stated in the PR, not tested here): a zone graded
-``isolated`` also needs its permitted exception reachable through the edge and, when the
-range has a DNS server, DNS to it allowed by the template's firewall rules.
+What a trusted probe does not settle by itself is checked too
+(``test_every_zone_can_grade_isolated``): a self-test peer, a path to the edge for the
+permitted exception, and a DNS precondition that is the zone's own gateway resolver.
 """
 
 from __future__ import annotations
@@ -41,9 +41,10 @@ sys.path.insert(0, str(ROOT / "control-plane/api"))
 
 from app.range_credentials import accounts as account_rules  # noqa: E402
 from worker import range_isolation as ri  # noqa: E402
+from worker.pfsense_config import product_of  # noqa: E402
 from worker.provisioners.vsphere_guest import Secret  # noqa: E402
-from worker.provisioners.vsphere_infra import os_family, pick_edge  # noqa: E402
-from worker.render import render_topology, zone_blocks  # noqa: E402
+from worker.provisioners.vsphere_infra import hostname, os_family, pick_edge  # noqa: E402
+from worker.render import render_topology  # noqa: E402
 
 TEMPLATES = sorted((ROOT / "content/ranges").glob("*/template.yaml"))
 RANGE_ID = "abcdef12-3456-7890-abcd-ef1234567890"
@@ -75,6 +76,8 @@ def _output(built: dict) -> dict:
                 {"network": n["network"], "ip": n.get("ip"), **({"monitor": True} if n.get("monitor") else {})}
                 for n in v["nics"]
             ],
+            # The appliance's config summary key (vsphere_api: pfsense | opnsense | vyos).
+            **({(product_of(v) or "vyos"): {}} if os_family(v) == "appliance" else {}),
         }
         for i, v in enumerate(built["vm_definitions"])
     ]
@@ -228,14 +231,6 @@ def test_no_scenario_or_course_targets_the_probe_tag_or_a_probe_vm():
     assert texts and not [t for t in texts if PROBE_TAG in t or "tn-probe-" in t]
 
 
-def _zone_of(output: dict, ip: str) -> str:
-    return next(
-        z["zone"]
-        for z in ri.zones(output)
-        if z["cidr"] and ipaddress.ip_address(ip) in ipaddress.ip_network(z["cidr"], strict=False)
-    )
-
-
 def _upstream(vm_def: dict) -> str:
     """The zone a non-edge firewall NATs its other zones into (``upstream: true`` NIC), or ""."""
     return next((str(n["network"]) for n in vm_def.get("nics") or [] if n.get("upstream")), "")
@@ -245,14 +240,14 @@ def _upstream(vm_def: dict) -> str:
 def test_every_zone_can_grade_isolated(path):
     """What a trusted probe does not settle by itself (owner decisions 2026-12-01): from each
     zone, ``isolated`` also needs a peer for the self-test, a path to the edge for the
-    permitted exception (the depot), and, when the range has a DNS server
-    (``range_isolation.range_dns``), DNS to it through the template's firewall rules, read
-    as the firewalls build them (``render.zone_blocks``: first match, default deny).
-    Without DNS, ``dns_external`` can only be inconclusive."""
+    permitted exception (the depot). DNS needs no firewall rule (second owner decision of
+    2026-12-01): each zone's DNS precondition asks its own gateway resolver
+    (``range_isolation.range_dns``), which every pfSense/OPNsense zone interface passes; a
+    zone behind a gateway that runs none (VyOS) has no precondition, and an external name's
+    silence counts on a passing self-test. The firewall rules stay as the courses read them."""
     template = _load(path)
     built = _built(template)
     output = _output(built)
-    rules = (template.get("network") or {}).get("firewall_rules") or []
     flagged = ri.flagged_probes(template)
     keys = {k for z in ri.zones(output) for k in (z["key"], z["zone"])}
     edge = pick_edge(built["vm_definitions"])
@@ -264,8 +259,6 @@ def test_every_zone_can_grade_isolated(path):
         for n in v["nics"]
         if n.get("ip") and str(n["network"]) != _upstream(v)
     }
-    dns = ri.range_dns(output, template, RANGE_ID)
-    dc_zone = _zone_of(output, dns[0]) if dns else ""
     problems = []
     for z in ri.zones(output):
         probe = ri.probe_candidates(output, z, flagged, RANGE_ID, keys)[0]
@@ -274,13 +267,30 @@ def test_every_zone_can_grade_isolated(path):
         via = z["zone"] if z["zone"] in on_edge else behind.get(z["zone"], "")
         if via not in on_edge:
             problems.append(f"{z['zone']}: no path to the edge for the permitted exception")
-        # Every firewall applies the template's rules to its own zones; a zone behind an
-        # upstream firewall leaves it NATed into ``via``, which the edge then filters.
-        hops = [(z["zone"], dc_zone)] + ([(via, dc_zone)] if via and via != z["zone"] else [])
-        for src, dst in hops if dc_zone else []:
-            if blocked := zone_blocks(rules, src, dst, (53,)):
-                problems.append(f"{z['zone']}: DNS {blocked} from {src} to the range DC ({dc_zone}) not passed")
+        dns = ri.range_dns(output, template, RANGE_ID, z)
+        holder = next((v for v in built["vm_definitions"] if any(n.get("ip") == z["gateway"] for n in v["nics"])), None)
+        resolver = holder is not None and product_of(holder) in ri.RESOLVER_PRODUCTS
+        if resolver and dns != (z["gateway"], f"{hostname(holder)}.{ri.APPLIANCE_DOMAIN}"):
+            problems.append(f"{z['zone']}: DNS precondition {dns} is not its gateway's resolver")
+        if not resolver and dns is not None:
+            problems.append(f"{z['zone']}: DNS precondition {dns} without a resolver on its gateway")
     assert problems == []
+
+
+@pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)
+def test_no_template_opens_dns_to_a_domain_controller_for_the_check(path):
+    """The second owner decision of 2026-12-01 dropped the dns-to-dc-* rules: the courses
+    describe these ranges without them (up-red-01: the attacker network cannot reach t-dc01)."""
+    rules = (_load(path).get("network") or {}).get("firewall_rules") or []
+    assert not [r["name"] for r in rules if str(r.get("name", "")).startswith("dns-to-dc")]
+
+
+@pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)
+def test_the_resolver_name_is_the_appliances_built_host_name(path):
+    built = _built(_load(path))["vm_definitions"]
+    for v in built:
+        if os_family(v) == "appliance":
+            assert ri.appliance_hostname(str(v["node_id"])) == hostname(v)
 
 
 @pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)

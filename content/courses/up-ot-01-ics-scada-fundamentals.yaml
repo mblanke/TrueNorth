@@ -307,8 +307,9 @@ modules:
   lab: >-
     Lab: On the large-enterprise range, read the segmentation that keeps control traffic inside the OT
     network and judge it against this policy: no OT system may open a connection to the corporate
-    network, and the firewall, not the asset, decides. The OT network sits behind ot-fw01 on one isolated
-    segment, and the transit toward fw01 is not routed, so ot-fw01's rule set is the boundary to judge.
+    network, and the firewall, not the asset, decides. The OT network sits behind ot-fw01, whose only other
+    leg is a NATed uplink on the corporate network; nothing routes into the OT segment, so ot-fw01's rule set
+    is the boundary to judge.
     Evidence: every ot-fw01 rule with its source, destination and action, the segments ot-fw01 connects,
     and which enterprise zones the OT network can reach. Pass: every rule recorded; each marked "in policy" or
     "over-broad" with a one-sentence reason; the OT-to-corporate reachability stated with the observation
@@ -323,8 +324,8 @@ modules:
       action: Record every network segment ot-fw01 connects and which firewall interface faces each of those
         segments.
     - hosts: [ot-fw01]
-      action: Record which zones beyond the OT network ot-fw01 can route to, and note that the transit leg toward
-        the core firewall fw01 is not built in this range.
+      action: Record which zones beyond the OT network ot-fw01 can reach through its corporate uplink, and note
+        that nothing routes back into the OT network from the core firewall fw01.
     - hosts: [ot-fw01]
       action: Mark each recorded rule "in policy" or "over-broad" against the policy that no OT system may open a
         connection to the corporate network, with a one-sentence reason each.

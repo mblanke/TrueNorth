@@ -113,8 +113,10 @@ lab_setup:
   setup: Confirm ot-fw01 is reachable at its own console (the OT VLAN is isolated; do not plan ot-fw01 access
     through jump01). Export the current rule set on ot-fw01 before the lab and keep the instructor copy, so
     Student rule lists can be marked against it. Warn Students who go looking that fw01 has no interface on the
-    OT VLAN, so it yields no OT-zone rules; the OT-to-corporate transit is not built in this range and ot-fw01
-    holds the OT gateway only, so the isolation itself is the finding.
+    OT VLAN, so it yields no OT-zone rules. ot-fw01 holds the OT gateway and a NATed uplink on corporate_lan
+    (10.50.101.254): out of OT it passes only DNS to itself and the TrueNorth software depot, then ot-isolation
+    denies OT to corporate_lan, and nothing routes in. Mark the depot rule as TrueNorth plumbing, not a
+    policy flow; the finding is that ot-fw01, not fw01, enforces the boundary.
 - module: 5
   setup: Confirm hmi01 shows the baseline alarm list and that plc02 drives its documented output states. Record
     the active alarms and output states before the lab. Verify the safe state for the plc02 program is documented

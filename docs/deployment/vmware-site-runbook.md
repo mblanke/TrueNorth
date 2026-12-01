@@ -525,9 +525,12 @@ Use soc-training, or a small PO range. Check:
       What else every zone needs to grade *Isolated* (owner decisions 2026-12-01; checked per
       template by `test_every_zone_can_grade_isolated`): a self-test peer; a path to the edge
       for the depot (large-enterprise `ot_scada` gets it through ot-fw01's NATed `upstream`
-      NIC on corporate_lan, at .254; nothing routes into the cell); and DNS to the range's
-      DC, now opened by `dns-to-dc-*` rules (TCP/UDP 53 to the DC's whole zone, first in the
-      rule list) in large-enterprise, red-team and red-vs-blue. A port-mirror network where
+      NIC on corporate_lan, at .254; nothing routes into the cell). DNS needs no firewall
+      rule: each zone's DNS precondition asks its own gateway resolver (a pfSense/OPNsense
+      gateway answers for `<its hostname>.range.local`; a VyOS gateway runs none, so that
+      zone has no precondition and an external name's silence counts on a passing
+      self-test). Check on site that the pfSense resolver answers that name. A port-mirror
+      network where
       every NIC is a sensor's capture NIC with no address (large-enterprise and red-vs-blue
       `network_monitoring`) is not a zone: the card names it as not probed. Limits: in a
       zone where Students have root (red-team attacker_infra and pivot_network,

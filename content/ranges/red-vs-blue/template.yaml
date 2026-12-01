@@ -70,23 +70,6 @@ network:
   # rtr01 enforces these in order, first match wins, default drop (worker/vyos_config.py).
   # Replies to allowed traffic are stateful, so each rule names the side that opens.
   firewall_rules:
-    # DNS to the range's DC (dc01) from every zone that has no other rule for it (owner
-    # decision 2026-12-01). First, so no deny below can shadow it: the isolation check
-    # asks the range's own DNS server before an external name's silence counts as proof
-    # (worker/range_isolation.py range_dns). Port 53 only (TCP and UDP), to the DC's zone:
-    # rules name zones, not hosts, so it also reaches any other DNS service there.
-    - name: dns-to-dc-dmz
-      src: dmz
-      dst: server_vlan
-      ports: [53]
-      action: allow
-      note: "dmz resolves names through the range DC (dc01)"
-    - name: dns-to-dc-red-team
-      src: red_team
-      dst: server_vlan
-      ports: [53]
-      action: allow
-      note: "red_team resolves names through the range DC (dc01)"
     # ── Red Team access control ───────────────────────────
     - name: red-to-dmz
       src: red_team

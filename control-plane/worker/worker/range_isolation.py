@@ -39,8 +39,9 @@ Per zone:
   site target (``TN_RANGE_ISOLATION_PROBE_TARGETS``); the permitted exceptions
   (``TN_RANGE_ISOLATION_EXCEPTIONS``, default the depot 10.30.32.10:8081 and :3142) must
   connect, every other port of the same hosts (``TN_RANGE_ISOLATION_CLOSED_PORTS``) and
-  ICMP to them must not; DNS (the range's internal name resolves through its DNS server,
-  if it has one; an external name must not resolve to anything outside the range); a TTL
+  ICMP to them must not; DNS (the zone's own gateway resolver answers for its own name,
+  when a pfSense/OPNsense firewall holds the gateway, ``range_dns``; an external name must
+  not resolve to anything outside the range); a TTL
   probe must not get past the range's own addresses (an ICMP "unreachable" from a router
   outside the range counts as reachable); IPv6: any route other than link-local,
   multicast or loopback, or any address other than fe80::/10 and ::1 (ULA included),
@@ -405,24 +406,41 @@ def _peers(output: dict, z: dict, probe: dict) -> list[str]:
     return out[:3]
 
 
-def range_dns(output: dict, template: dict, range_id: str) -> tuple[str, str] | None:
-    """(DNS server address, internal name) of the range, if it has a DNS server: the template's
-    ``isolation: {dns_server, internal_name}``, else its first domain controller and that
-    controller's AD domain."""
+RESOLVER_PRODUCTS = ("pfsense", "opnsense")  # appliances whose zone interfaces run TrueNorth's resolver
+APPLIANCE_DOMAIN = "range.local"  # the domain pfsense_config gives the appliance (build_config default)
+
+
+def appliance_hostname(node_id: str, limit: int = 63) -> str:
+    """The host name the build gives an appliance (vsphere_infra.hostname, mirrored: the worker
+    module must not import the vSphere SDK; tests/contracts/test_template_isolation_probes.py
+    keeps them equal)."""
+    clean = "".join(c if c.isalnum() or c == "-" else "-" for c in node_id or "vm").strip("-")
+    return (clean or "vm")[:limit].rstrip("-")
+
+
+def range_dns(output: dict, template: dict, range_id: str, z: dict | None = None) -> tuple[str, str] | None:
+    """(DNS server address, internal name) the zone's DNS checks use, or None: the template's
+    ``isolation: {dns_server, internal_name}`` when it sets one, else **the zone's own gateway
+    resolver** (owner decision 2026-12-01): a pfSense/OPNsense firewall holding the zone's
+    gateway runs the DNS resolver on every zone interface (pfsense_config: DNS to the
+    firewall is always passed, and it resolves out of no WAN), and answers for its own name,
+    ``<hostname>.range.local``. So no firewall rule has to open DNS to a domain controller.
+    A zone whose gateway is held by anything else (VyOS, which TrueNorth gives no resolver,
+    or no range machine) has no DNS check of its own: the external name's silence then
+    counts as proof on a passing self-test, as for a range without DNS."""
     block = template.get("isolation") if isinstance(template.get("isolation"), dict) else {}
     if block.get("dns_server") and block.get("internal_name"):
         server, name = _ip(block["dns_server"]), str(block["internal_name"])
         return (server, name) if server and scripts.valid_name(name) else None
-    nodes = {str(n.get("id")): n for n in template.get("nodes") or [] if isinstance(n, dict)}
+    gateway = (z or {}).get("gateway") or ""
+    if not gateway:
+        return None
     for v in _vms(output):
-        node = nodes.get(node_of(v, range_id)) or {}
-        services = {str(s).lower() for s in node.get("services") or []} if isinstance(node.get("services"), list) else set()
-        if node.get("role") == "domain_controller" or "ad-ds" in services:
-            name = str(node.get("ad_domain") or node.get("ad_forest") or template.get("ad_domain")
-                       or template.get("domain") or "")
-            server = _ip(v.get("ip")) or next((_ip(n.get("ip")) for n in v.get("nics") or [] if _ip(n.get("ip"))), "")
-            if server and scripts.valid_name(name):
-                return server, name
+        if not any(k in v for k in RESOLVER_PRODUCTS):
+            continue
+        if any(_ip(n.get("ip")) == gateway for n in _on(v, z)):
+            name = f"{appliance_hostname(node_of(v, range_id))}.{APPLIANCE_DOMAIN}"
+            return (gateway, name) if scripts.valid_name(name) else None
     return None
 
 
@@ -671,7 +689,7 @@ def attempts(candidates: list[dict], accounts: dict, range_id: str) -> list[tupl
 
 async def _probe_zone(provisioner, range_id: str, z: dict, output: dict, template: dict, accounts: dict,
                       cfg: Settings, flagged: set[str], all_keys: set[str], deadline: float) -> dict:
-    dns = range_dns(output, template, range_id)
+    dns = range_dns(output, template, range_id, z)
     tried: list[str] = []
     last_error = ""
     for vm, login, admin, cls in attempts(probe_candidates(output, z, flagged, range_id, all_keys), accounts, range_id):
