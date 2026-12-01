@@ -365,6 +365,10 @@ tn_vsphere_snapshot_timeout: 1800
 tn_vsphere_range_switch_mode: vds
 tn_vsphere_range_dvs: vDS-10G
 tn_vsphere_range_vswitch: vSwitch1
+# Exactly the VLANs every range host's switch ports carry (layer 2 only), sized to the sum
+# of zones of the ranges that exist at once (docs/guides/01-site-prerequisites.md §2.1).
+# UniFi carries only VLANs that exist as VLAN-only networks, and its gateway caps networks:
+# the work site carries 100-156 (2026-11-30), so set "100-156" there (hosts.yml).
 tn_vsphere_vlan_pool: "100-199"
 # VLANs never handed to a range, even inside the pool: the site's own (management 30,
 # build 31, depot uplink 32 at the work site). Comma list of ids/ranges; "" = none. Before
@@ -408,7 +412,8 @@ tn_vsphere_exclude_hosts:
   - esx01.truenorth.lab
 # Range uplink: the network each range's edge firewall gets its WAN NIC on, where it
 # reaches TN-DEPOT01 (install/lab/README.md, "Ranges reach the depot"; #214). Empty
-# network: ranges stay fully isolated and node `services` are not installed.
+# network: ranges stay fully isolated and node `services` are not installed, and with
+# tn_range_isolation_exceptions set no range can be certified (the exceptions never connect).
 # TODO(site): set it LAST, to the port group TN-DEPOT01's third NIC is on (planned:
 # dPG-TN-SVC, VLAN 32; install/lab/work-site tn_depot_range_portgroup), once that port
 # group and its UniFi rules exist and `build-phase.sh depot` has passed. It must never be

@@ -270,6 +270,7 @@ govc role.create TrueNorth-Provision \
   Folder.Create Folder.Delete \
   Resource.AssignVMToPool \
   InventoryService.Tagging.AttachTag InventoryService.Tagging.ObjectAttachable \
+  InventoryService.Tagging.DeleteTag \
   VirtualMachine.Inventory.Create VirtualMachine.Inventory.CreateFromExisting VirtualMachine.Inventory.Delete \
   VirtualMachine.Provisioning.Clone VirtualMachine.Provisioning.CloneTemplate \
   VirtualMachine.Provisioning.DeployTemplate VirtualMachine.Provisioning.Customize \
@@ -299,6 +300,12 @@ build to be where a missing privilege shows up: the api returns a 403 that names
 it with `govc role.update -a TrueNorth-Provision <privilege>` and record the addition in
 the site record. Add `Cryptographer.*` privileges
 only if you build Windows 11 templates with a vTPM.
+
+`InventoryService.Tagging.DeleteTag` (Inventory Service → vSphere Tagging → Delete vSphere
+Tag) does not show up as a failed build: without it, destroying a range logs a 403 on the
+tag delete and leaves that range's `tn-range` tag in vCenter (#577). A role created before
+it was in this list needs `govc role.update -a TrueNorth-Provision
+InventoryService.Tagging.DeleteTag`.
 
 ### 3.3 Folders and the range cluster
 
@@ -547,6 +554,8 @@ all:
           tn_vsphere_mgmt_network: <management-port-group>
           tn_vsphere_range_switch_mode: vds
           tn_vsphere_range_dvs: <range-vds>
+          # [DECISION] Exactly the VLANs every range host's switch ports carry, sized to
+          # the ranges that exist at once (guide 01 §2.1; UniFi: §3.4).
           tn_vsphere_vlan_pool: "<pool-start>-<pool-end>"
           tn_vsphere_reserved_vlans: "<site-vlans, e.g. 10,11,20,30,40>"
           # [DECISION] This install's own slice of VMware's manual MAC range. Every
@@ -575,7 +584,8 @@ all:
           tn_depot_choco_feed: ""
           tn_depot_apt_proxy: ""
           tn_range_isolation_exceptions: []
-          # With a depot, instead:
+          # With a depot, instead (the uplink network is required: without it no
+          # software installs and the exceptions below never connect; guide 01 §3.3):
           # tn_vsphere_range_uplink_network: <range-uplink-port-group>
           # tn_vsphere_range_uplink_pool: "<uplink-first>-<uplink-last>"
           # tn_vsphere_range_uplink_gateway: <uplink-gw>
