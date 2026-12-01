@@ -42,8 +42,8 @@ sys.path.insert(0, str(ROOT / "control-plane/api"))
 from app.range_credentials import accounts as account_rules  # noqa: E402
 from worker import range_isolation as ri  # noqa: E402
 from worker.provisioners.vsphere_guest import Secret  # noqa: E402
-from worker.provisioners.vsphere_infra import os_family  # noqa: E402
-from worker.render import render_topology  # noqa: E402
+from worker.provisioners.vsphere_infra import os_family, pick_edge  # noqa: E402
+from worker.render import render_topology, zone_blocks  # noqa: E402
 
 TEMPLATES = sorted((ROOT / "content/ranges").glob("*/template.yaml"))
 RANGE_ID = "abcdef12-3456-7890-abcd-ef1234567890"
@@ -226,6 +226,61 @@ def test_no_scenario_or_course_targets_the_probe_tag_or_a_probe_vm():
     texts = [p.read_text(encoding="utf-8") for p in sorted((ROOT / "content/scenarios").rglob("*.yaml"))]
     texts += [p.read_text(encoding="utf-8") for p in sorted((ROOT / "content/courses").glob("*.yaml"))]
     assert texts and not [t for t in texts if PROBE_TAG in t or "tn-probe-" in t]
+
+
+def _zone_of(output: dict, ip: str) -> str:
+    return next(
+        z["zone"]
+        for z in ri.zones(output)
+        if z["cidr"] and ipaddress.ip_address(ip) in ipaddress.ip_network(z["cidr"], strict=False)
+    )
+
+
+def _upstream(vm_def: dict) -> str:
+    """The zone a non-edge firewall NATs its other zones into (``upstream: true`` NIC), or ""."""
+    return next((str(n["network"]) for n in vm_def.get("nics") or [] if n.get("upstream")), "")
+
+
+@pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)
+def test_every_zone_can_grade_isolated(path):
+    """What a trusted probe does not settle by itself (owner decisions 2026-12-01): from each
+    zone, ``isolated`` also needs a peer for the self-test, a path to the edge for the
+    permitted exception (the depot), and, when the range has a DNS server
+    (``range_isolation.range_dns``), DNS to it through the template's firewall rules, read
+    as the firewalls build them (``render.zone_blocks``: first match, default deny).
+    Without DNS, ``dns_external`` can only be inconclusive."""
+    template = _load(path)
+    built = _built(template)
+    output = _output(built)
+    rules = (template.get("network") or {}).get("firewall_rules") or []
+    flagged = ri.flagged_probes(template)
+    keys = {k for z in ri.zones(output) for k in (z["key"], z["zone"])}
+    edge = pick_edge(built["vm_definitions"])
+    on_edge = {str(n["network"]) for n in edge["nics"] if n.get("ip")}
+    behind = {  # zone -> the edge zone a firewall NATs it into
+        str(n["network"]): _upstream(v)
+        for v in built["vm_definitions"]
+        if _upstream(v) and v is not edge
+        for n in v["nics"]
+        if n.get("ip") and str(n["network"]) != _upstream(v)
+    }
+    dns = ri.range_dns(output, template, RANGE_ID)
+    dc_zone = _zone_of(output, dns[0]) if dns else ""
+    problems = []
+    for z in ri.zones(output):
+        probe = ri.probe_candidates(output, z, flagged, RANGE_ID, keys)[0]
+        if not ri._peers(output, z, probe):
+            problems.append(f"{z['zone']}: no self-test peer")
+        via = z["zone"] if z["zone"] in on_edge else behind.get(z["zone"], "")
+        if via not in on_edge:
+            problems.append(f"{z['zone']}: no path to the edge for the permitted exception")
+        # Every firewall applies the template's rules to its own zones; a zone behind an
+        # upstream firewall leaves it NATed into ``via``, which the edge then filters.
+        hops = [(z["zone"], dc_zone)] + ([(via, dc_zone)] if via and via != z["zone"] else [])
+        for src, dst in hops if dc_zone else []:
+            if blocked := zone_blocks(rules, src, dst, (53,)):
+                problems.append(f"{z['zone']}: DNS {blocked} from {src} to the range DC ({dc_zone}) not passed")
+    assert problems == []
 
 
 @pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)

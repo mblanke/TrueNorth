@@ -134,6 +134,69 @@ class TestSocTrainingEdge:
         assert len(trackers) == len(set(trackers))
 
 
+class TestUpstreamFirewall:
+    """Owner decision 2026-12-01: large-enterprise's OT cell firewall (ot-fw01) gets a NIC on
+    corporate_lan flagged ``upstream``: its WAN, NATed, default route via fw01's address
+    there. Out of the cell only what the template's rules pass (DNS to the DC, then
+    ot-isolation) and the depot; nothing in."""
+
+    def _ot(self, depot: str = "10.30.32.10") -> tuple[pf.PfsenseConfig, ET.Element]:
+        rng = _range("large-enterprise")
+        cfg = pf.build_config(_firewall(rng, "ot-fw01", uplink=False), networks=rng["networks"],
+                              rules=rng["template"]["network"]["firewall_rules"], depot_host=depot,
+                              hostname="ot-fw01")
+        return cfg, ET.fromstring(cfg.xml)
+
+    def test_its_wan_is_the_corporate_nic_natted_through_the_edge(self):
+        _, root = self._ot()
+        ifs = {el.tag: (el.findtext("if"), el.findtext("ipaddr"), el.findtext("descr")) for el in root.find("interfaces")}
+        assert ifs == {"wan": ("vmx0", "10.50.101.254", "WAN"), "lan": ("vmx1", "10.50.104.1", "ot_scada")}
+        assert root.findtext("interfaces/wan/gateway") == "WANGW"
+        assert root.findtext("gateways/gateway_item/gateway") == "10.50.101.1"  # fw01, the edge
+        assert root.findtext("gateways/defaultgw4") == "WANGW"
+        assert root.findtext("nat/outbound/mode") == "automatic"
+
+    def test_out_of_the_cell_only_dns_to_the_dc_and_the_depot_and_nothing_in(self):
+        _, root = self._ot()
+        rules = _rules(root)
+        assert {r.findtext("interface") for r in rules} == {"lan"}  # no WAN rule: nothing in
+        assert not [r for r in rules if r.find("floating") is not None]  # the edge's floating rules decide
+        passes = [(r.findtext("descr").split(":")[0], r.findtext("protocol"), r.findtext("destination/port"),
+                   r.findtext("destination/address") or r.findtext("destination/network"))
+                  for r in rules if r.findtext("type") == "pass"]
+        assert passes == [("ot_scada", "tcp/udp", "53", "(self)"), ("ot_scada", "tcp", "TN_DEPOT_PORTS", "TN_DEPOT"),
+                          ("dns-to-dc-ot-scada", "tcp/udp", "53", "10.50.101.0/24")]
+        blocks = [r.findtext("descr") for r in rules if r.findtext("type") == "block"]
+        assert blocks and blocks[0].startswith("ot-isolation")  # the rest of corporate_lan stays shut
+        assert root.findtext("aliases/alias[name='TN_DEPOT']/address") == "10.30.32.10"
+
+    def test_the_edge_is_unchanged_and_skips_the_cells_rules(self):
+        rng = _range("large-enterprise")
+        cfg = pf.build_config(_firewall(rng), networks=rng["networks"],
+                              rules=rng["template"]["network"]["firewall_rules"], depot_host="10.30.32.10")
+        root = ET.fromstring(cfg.xml)
+        assert not _rule(root, "dns-to-dc-ot-scada") and not _rule(root, "ot-isolation")
+        assert [r.findtext("descr") for r in _rules(root) if r.find("floating") is not None] == [
+            "TrueNorth: range -> depot only", "TrueNorth: nothing else leaves the range"]
+        assert cfg.notes == []
+
+    def test_an_upstream_nic_must_be_nic_0(self):
+        rng = _range("large-enterprise")
+        vm = _firewall(rng, "ot-fw01", uplink=False)
+        vm["nics"].reverse()
+        with pytest.raises(pf.PfsenseConfigError, match="upstream NIC must be NIC 0"):
+            pf.build_config(vm, networks=rng["networks"], rules=[], depot_host="10.30.32.10")
+
+    def test_render_flags_upstream_only_on_an_addressed_nic_with_a_gateway(self):
+        rng = _range("large-enterprise")
+        ot = next(v for v in rng["vms"] if v["node_id"] == "ot-fw01")
+        assert [(n["network"], n.get("upstream", False), n["gateway"]) for n in ot["nics"]] == [
+            ("corporate_lan", True, "10.50.101.1"), ("ot_scada", False, "")]
+        fw = next(v for v in rng["vms"] if v["node_id"] == "fw01")
+        assert next(n for n in fw["nics"] if n["network"] == "corporate_lan")["ip"] == "10.50.101.1"
+        assert not any(n.get("upstream") for v in rng["vms"] if v["node_id"] != "ot-fw01" for n in v["nics"])
+
+
 class TestVariants:
     def test_without_template_rules_every_zone_reaches_every_zone(self):
         rng = _range("soc-training")

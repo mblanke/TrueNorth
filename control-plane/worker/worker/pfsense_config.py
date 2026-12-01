@@ -25,6 +25,13 @@ What the config holds:
 * two floating rules on WAN, evaluated before everything else: pass out to the depot
   ports, block out everything else. Whatever the zone rules say, nothing leaves the range
   but depot traffic.
+* **upstream** (a non-edge firewall, e.g. an OT cell's; owner decision 2026-12-01): NIC 0
+  flagged ``upstream`` (render.py) sits on another range zone. It takes the ``wan`` slot
+  with that zone's gateway (the edge's address there) as default route and automatic
+  outbound NAT, so the edge sees ordinary traffic from that zone and needs no route back
+  (no transit network, issue #235). Its zones get the depot rule, then the template's
+  rules whose ``src`` is theirs (first match, default deny); nothing is allowed in on its
+  WAN. No floating rules: the edge's own still decide what leaves the range.
 
 No secrets in the config: the guest keeps the template's users, groups, web GUI
 certificate and SSH settings (the boot script copies them over from the config it
@@ -233,8 +240,14 @@ def build_config(
         raise PfsenseConfigError(f"unknown firewall product {product!r}")
     flag = "1" if product == "opnsense" else None  # OPNsense tests flags with !empty()
     ifaces = _interfaces(vm_def)
-    has_uplink = bool(ifaces) and bool((vm_def.get("nics") or [{}])[0].get("uplink"))
-    zones = [i for i in ifaces if not (has_uplink and i.key == "wan")]
+    nics = vm_def.get("nics") or [{}]
+    has_uplink = bool(ifaces) and bool(nics[0].get("uplink"))
+    # A non-edge firewall's way out (render.py ``upstream``): its WAN on another range zone.
+    upstream = bool(ifaces) and not has_uplink and bool(nics[0].get("upstream")) and bool(nics[0].get("gateway"))
+    if any(n.get("upstream") for n in nics[1:]):
+        raise PfsenseConfigError(f"firewall {vm_def.get('name')!r}: the upstream NIC must be NIC 0 (the WAN)")
+    way_out = has_uplink or upstream
+    zones = [i for i in ifaces if not (way_out and i.key == "wan")]
     if not zones or not all(z.ip for z in zones):
         raise PfsenseConfigError(f"firewall {vm_def.get('name')!r} has a zone NIC without an address")
     notes: list[str] = []
@@ -257,13 +270,13 @@ def build_config(
         el = _sub(interfaces, i.key)
         _sub(el, "enable", flag)
         _sub(el, "if", i.ifname)
-        _sub(el, "descr", "WAN" if (has_uplink and i.key == "wan") else _alias_name(i.network or i.key, 22))
+        _sub(el, "descr", "WAN" if (way_out and i.key == "wan") else _alias_name(i.network or i.key, 22))
         _sub(el, "ipaddr", i.ip)
         _sub(el, "subnet", str(i.prefix))
-        if has_uplink and i.key == "wan" and vm_def["nics"][0].get("gateway"):
+        if way_out and i.key == "wan" and vm_def["nics"][0].get("gateway"):
             _sub(el, "gateway", "WANGW")
 
-    if has_uplink and vm_def["nics"][0].get("gateway"):
+    if way_out and vm_def["nics"][0].get("gateway"):
         gws = _sub(root, "gateways")
         item = _sub(gws, "gateway_item")
         _sub(item, "interface", "wan")
@@ -271,11 +284,11 @@ def build_config(
         _sub(item, "name", "WANGW")
         _sub(item, "weight", "1")
         _sub(item, "ipprotocol", "inet")
-        _sub(item, "descr", "Range uplink (depot network)")
+        _sub(item, "descr", "Range uplink (depot network)" if has_uplink else "Upstream: the range zone this firewall NATs into")
         _sub(gws, "defaultgw4", "WANGW")
 
     _sub(root, "dhcpd")  # every range VM has a static address
-    _sub(_sub(_sub(root, "nat"), "outbound"), "mode", "automatic" if has_uplink else "disabled")
+    _sub(_sub(_sub(root, "nat"), "outbound"), "mode", "automatic" if way_out else "disabled")
     unbound = _sub(root, "unbound")
     _sub(unbound, "enable", flag)
     _sub(unbound, "active_interface", ",".join(["lo0"] + [z.key for z in zones]))
@@ -301,11 +314,12 @@ def build_config(
 
     depot = ""
     depot_port_alias = ""
+    if way_out and depot_host:  # an upstream firewall reaches the depot through the edge
+        depot = fr.alias("TN_DEPOT", "host", [depot_host], "TN-DEPOT01, the software depot")
+        depot_port_alias = fr.alias("TN_DEPOT_PORTS", "port", [str(p) for p in depot_ports],
+                                    "Depot services the range may use")
     if has_uplink:
-        if depot_host:
-            depot = fr.alias("TN_DEPOT", "host", [depot_host], "TN-DEPOT01, the software depot")
-            depot_port_alias = fr.alias("TN_DEPOT_PORTS", "port", [str(p) for p in depot_ports],
-                                        "Depot services the range may use")
+        if depot:
             fr.rule("pass", "wan", "TrueNorth: range -> depot only", dst_addr=depot, protocol="tcp",
                     port=depot_port_alias, floating=True, direction="out")
         fr.rule("block", "wan", "TrueNorth: nothing else leaves the range", floating=True, direction="out",

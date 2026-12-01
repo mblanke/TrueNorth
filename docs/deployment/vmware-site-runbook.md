@@ -522,18 +522,18 @@ Use soc-training, or a small PO range. Check:
       that node. VMs added per template: small-enterprise 3, medium-enterprise 4,
       greyspace-internet 3, soc-training 4, cloud-security 5, large-enterprise 6, red-team 5,
       red-vs-blue 6; the VLAN count does not change.
-      Known gaps, owner decisions: the port-mirror network of large-enterprise and
-      red-vs-blue (`network_monitoring`) holds no address, so it reports *No probe VM* and
-      those ranges stay *incomplete*; a zone with no route to the edge (large-enterprise
-      `ot_scada`, behind its own single-NIC firewall) cannot reach the permitted exception;
-      and a zone whose firewall rules do not pass DNS to the range's DC cannot prove the
-      external-name check (`dns_external` stays *inconclusive* there): large-enterprise
-      dmz, server_vlan, management, ad_forest_b, cloud_hybrid; red-team target_dmz,
-      target_db, attacker_infra; red-vs-blue dmz, red_team. So today large-enterprise,
-      red-team and red-vs-blue cannot reach *Isolated* even from trusted probes. In a zone
-      where Students have root (red-team attacker_infra and pivot_network, red-vs-blue
-      red_team) a Student can also answer as the gateway on the wire and blackhole the
-      rest: a trusted probe proves its guest was not tampered with, not its LAN
+      What else every zone needs to grade *Isolated* (owner decisions 2026-12-01; checked per
+      template by `test_every_zone_can_grade_isolated`): a self-test peer; a path to the edge
+      for the depot (large-enterprise `ot_scada` gets it through ot-fw01's NATed `upstream`
+      NIC on corporate_lan, at .254; nothing routes into the cell); and DNS to the range's
+      DC, now opened by `dns-to-dc-*` rules (TCP/UDP 53 to the DC's whole zone, first in the
+      rule list) in large-enterprise, red-team and red-vs-blue. A port-mirror network where
+      every NIC is a sensor's capture NIC with no address (large-enterprise and red-vs-blue
+      `network_monitoring`) is not a zone: the card names it as not probed. Limits: in a
+      zone where Students have root (red-team attacker_infra and pivot_network,
+      red-vs-blue red_team) a Student can answer as the gateway on the wire and blackhole
+      the rest, so a trusted probe proves its guest was not tampered with, not its LAN; and
+      none of this has been run on hardware yet
 - [ ] the pfSense LAN interface is the `.1` of each range subnet
 - [ ] Security Onion is set up (`securityonion.status` `ok`, see **7.2**) and sees traffic
       on the monitoring port group (promiscuous mode is enabled only there)

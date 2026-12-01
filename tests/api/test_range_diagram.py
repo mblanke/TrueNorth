@@ -203,13 +203,16 @@ def test_large_enterprise_is_drawn_whole():
     diagram, notes = rd.template_picture(_text("large-enterprise"))
     zones, nodes, links = _split(diagram["cells"])
     assert (len(zones), len(nodes), notes) == (9, 56, [])  # 50 hosts, 6 isolation probes
-    assert {link["source"]["id"] for link in links} == {"fw01", "ids01"}
+    # ot-fw01 now also links ot_scada to corporate_lan (its upstream NIC, owner decision 2026-12-01).
+    assert {link["source"]["id"] for link in links} == {"fw01", "ids01", "ot-fw01"}
     zone_names = {z["id"]: z["nodeData"]["label"] for z in zones}
     (tap,) = [link for link in links if link["source"]["id"] == "ids01"]
     assert tap["linkData"] == {"network": "network_monitoring", "ip": "", "monitor": True}
     assert zone_names[tap["target"]["id"]] == "network_monitoring"
-    # ot_scada is an enclave until issue #235: no firewall link reaches it.
-    assert "ot_scada" not in {zone_names[link["target"]["id"]] for link in links}
+    # ot_scada sits behind ot-fw01 alone: fw01 has no link to it (no transit network, #235).
+    assert {zone_names[link["target"]["id"]] for link in links if link["source"]["id"] == "ot-fw01"} == {
+        "corporate_lan", "ot_scada"}
+    assert "ot_scada" not in {zone_names[link["target"]["id"]] for link in links if link["source"]["id"] == "fw01"}
 
 
 def test_an_assets_template_is_a_labelled_sketch():

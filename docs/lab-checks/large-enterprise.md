@@ -78,7 +78,12 @@ UNKNOWN until a build measures them.
 
 *Update 2026-11-30:* six isolation probe VMs (`tn-probe-<zone>`) make it 56, and `erp01` and
 `arc01` are `probe: true`; `resource_totals` now sums the node specs (56 VMs, 148 cores,
-381 GB, 7542 GB). See the template's "Isolation probes" comment.
+381 GB, 7542 GB). See the template's "Isolation probes" comment. *Update 2026-12-01:*
+`ot-fw01` has a second NIC on corporate_lan (10.50.101.254, NATed, its only way out): out
+of the OT cell pass only DNS to dc01 and the software depot; nothing routes in, so steps
+that reach OT hosts from jump01 still cannot work (needs a transit network, issue #235).
+New rules `dns-to-dc-dmz`, `dns-to-dc-ad-forest-b` and `dns-to-dc-ot-scada` open TCP/UDP 53
+to corporate_lan.
 
 ## 2. Networks and addressing
 

@@ -32,9 +32,12 @@ network:
       name: ot_scada
       cidr: "10.50.104.0/24"
       description: "Operational technology and industrial control systems"
-      # Air-gapped for now: it belongs behind ot-fw01, reached from fw01 over a transit
-      # network, which the worker does not build yet (issue #235). Until then nothing
-      # routes to it; ot-fw01 holds its gateway only.
+      # Behind ot-fw01 (owner decision 2026-12-01): ot-fw01 holds its gateway and has a
+      # second NIC on corporate_lan, its NATed way out (an OT DMZ conduit). Out of the cell
+      # only DNS to the range DC and the depot pass (dns-to-dc-ot-scada, then ot-isolation);
+      # nothing routes in, since fw01 has no route to it (a transit network, issue #235,
+      # would be needed for the jump host to reach OT hosts). `isolated` keeps OT members
+      # out of the domain join.
       isolated: true
     - id: 105
       name: management
@@ -74,6 +77,13 @@ network:
       ports: [53]
       action: allow
       note: "ad_forest_b resolves names through the range DC (dc01)"
+    # Enforced by ot-fw01 (the OT cell's own firewall), before ot-isolation below.
+    - name: dns-to-dc-ot-scada
+      src: ot_scada
+      dst: corporate_lan
+      ports: [53]
+      action: allow
+      note: "ot_scada resolves names through the range DC (dc01), out through ot-fw01"
     - name: dmz-to-server
       src: dmz
       dst: server_vlan
@@ -512,6 +522,14 @@ nodes:
     ip: "10.50.104.1"
     specs: { cores: 2, memory_mb: 2048, disk_gb: 20 }
     services: [firewall, ids_passthrough]
+    # NIC 0 on corporate_lan at .254 (fw01 keeps .1): the OT cell's NATed way out through
+    # the edge (worker/pfsense_config.py "upstream"). NIC 1: the cell's gateway.
+    interfaces:
+      - vlan: corporate_lan
+        ip: "10.50.101.254"
+        upstream: true
+      - vlan: ot_scada
+        ip: "10.50.104.1"
     # The OT gateway only, one NIC: its leg toward fw01 waits on transit networks (issue #235).
 
   # --- AD Forest B (VLAN 106) ---
