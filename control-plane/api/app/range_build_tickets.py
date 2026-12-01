@@ -43,11 +43,13 @@ are masked again here (range_credentials.accounts._mask) before anything is writ
 **Failure.** A ticket that cannot be written never fails the pass: a savepoint, a log line
 with the error's type, and the next pass tries again.
 
-**Student labs** (owner decision 2026-11-30): a lab session's failed build is still torn down
-by lab_sessions (capacity is freed, the Student can retry), and it also gets a ticket. A lab
-build runs without a range operation, so its failure is found in the range state-event ledger
-(``provisioning -> failed``) and keyed on the lab's range (``lab:<range id>``; a rebuild is a
-new range). No "later build" comment: the Student's next lab is a new session.
+**Student labs** (owner decision 2026-11-30): a lab session that fails before it is ready (its
+build failed, it was not ready in time, its health checks never passed, its reset point could
+not be taken) is still torn down by lab_sessions (capacity is freed, the Student can retry),
+and it also gets one ticket, keyed on the lab session (``lab:<session id>``), written once from
+the session's own error: its teardown is never reported as the build failing again. Found from
+the lab sessions that ended ``failed`` (``_sweep_labs``). No "later build" comment: the
+Student's next lab is a new session.
 """
 
 from __future__ import annotations
@@ -127,50 +129,65 @@ def sweep(db: Session, *, now: datetime | None = None, limit: int = SWEEP_LIMIT)
 
 
 def _sweep_labs(db: Session, since: datetime) -> int:
-    """Student lab builds (lab_sessions): they run without a range operation, and a lab tears
-    its failed range down at once (owner decision 2026-11-30: capacity is freed and the Student
-    can retry). The failure is found in the range state-event ledger (provisioning -> failed),
-    whatever the range's state now, and gets a ticket keyed on the lab's range: one per build."""
-    from .lab_sessions.models import LabSession
-    from .usage.models import RangeStateEvent
+    """Student labs that failed before they were ever ready (owner decision 2026-11-30): the
+    build failed, the lab was not ready in time, or its health checks never passed, or its
+    reset point could not be taken. A lab still tears its range down at once (capacity is
+    freed and the Student can retry); it also gets one ticket, keyed on the lab session.
 
-    rows = (
-        db.query(Range, RangeStateEvent.at)
-        .join(RangeStateEvent, RangeStateEvent.range_id == Range.id)
+    Found from the lab sessions that ended ``failed`` recently (``lab_sessions._fail``; the
+    state index narrows it), not from the usage ledger. The ticket is written once, from the
+    session's own error (what the build left when the lab gave up): what the teardown does to
+    the range afterwards (a destroy that fails) is not this build failing again."""
+    from .lab_sessions.models import ENDING, TERMINAL, LabSession
+
+    sessions = (
+        db.query(LabSession)
         .filter(
-            RangeStateEvent.tenant_id == Range.tenant_id,
-            RangeStateEvent.from_state == RangeState.provisioning.value,
-            RangeStateEvent.to_state == RangeState.failed.value,
-            RangeStateEvent.at >= since,
-            Range.tenant_id.isnot(None),
+            LabSession.state.in_([*ENDING, *TERMINAL]),  # the lab is over: being torn down, or gone
+            LabSession.end_reason == "failed",
+            LabSession.ready_at.is_(None),
+            LabSession.range_id.isnot(None),
+            LabSession.updated_at >= since,
         )
-        .order_by(RangeStateEvent.at.desc(), Range.id)
+        .order_by(LabSession.updated_at.desc(), LabSession.id)
         .all()
     )
-    if not rows:
+    if not sessions:
         return 0
-    ids = list({r.id for r, _ in rows})
-    sessions = {
-        s.range_id: s for s in db.query(LabSession).filter(LabSession.range_id.in_(ids)).order_by(LabSession.created_at)
+    tenants = {s.tenant_id for s in sessions}
+    done = set(_last_seen(db, [_lab_key(s.id) for s in sessions], tenants)) | _keys_with_ticket(
+        db, [_lab_key(s.id) for s in sessions], tenants
+    )
+    ranges = {
+        r.id: r
+        # tenant-safe: each lab's own range, checked against the session's tenant below.
+        for r in db.query(Range).filter(Range.id.in_([s.range_id for s in sessions if _lab_key(s.id) not in done]))
     }
-    seen = _last_seen(db, [_lab_key(i) for i in ids], {r.tenant_id for r, _ in rows})
-    acted, done = 0, set()
-    for rng, failed_at in rows:
-        session = sessions.get(rng.id)
-        if rng.id in done or session is None or session.tenant_id != rng.tenant_id:
-            continue  # not a lab range (another build's failure is the operation path's)
-        done.add(rng.id)
-        last = seen.get(_lab_key(rng.id))
-        changed = max(x for x in (_aware(rng.updated_at), _aware(failed_at)) if x is not None)
-        if last is not None and _aware(last) >= changed + SEEN_MARGIN:
+    acted = 0
+    for session in sessions:
+        rng = ranges.get(session.range_id)
+        if _lab_key(session.id) in done or rng is None or rng.tenant_id != session.tenant_id:
             continue
         acted += _guarded(db, rng, session, lab_failed)
         db.commit()
     return acted
 
 
-def _lab_key(range_id) -> str:
-    return f"lab:{range_id}"
+def _keys_with_ticket(db: Session, keys: list[str], tenants: set) -> set[str]:
+    if not keys or not tenants:
+        return set()
+    return {
+        v
+        for (v,) in db.query(TicketActivity.new_value).filter(
+            TicketActivity.tenant_id.in_(tenants),
+            TicketActivity.field == FAILED_FIELD,
+            TicketActivity.new_value.in_(keys),
+        )
+    }
+
+
+def _lab_key(session_id) -> str:
+    return f"lab:{session_id}"
 
 
 def _later(db: Session, rng: Range, op, failed_op, ticket: Ticket) -> bool:
@@ -306,8 +323,9 @@ def failed(db: Session, rng: Range, op) -> Ticket | None:
 
 
 def lab_failed(db: Session, rng: Range, session) -> Ticket | None:
-    """The same for a Student's lab build (``session``: its LabSession). Does not commit."""
-    return _failed(db, rng, _lab_key(rng.id), session)
+    """The same for a Student's lab that failed before it was ready (``session``: its
+    LabSession), once: no comment after (its teardown is not the build). Does not commit."""
+    return _failed(db, rng, _lab_key(session.id), session)
 
 
 def _failed(db: Session, rng: Range, key: str, lab) -> Ticket | None:
@@ -318,12 +336,12 @@ def _failed(db: Session, rng: Range, key: str, lab) -> Ticket | None:
     # at a time on Postgres, so no duplicate). The queue is made now if the tenant has none.
     queue = tk.default_queue_for(db, tid)
     tk._tenant_lock(db, f"tickets:{tid}")
-    details = _details(rng)
+    details = _details(rng, lab)
     digest = hashlib.sha256(json.dumps([rng.error_message or "", details["lines"]]).encode()).hexdigest()[:32]
     t = _ticket_of(db, tid, rng.id, FAILED_FIELD, key)
     if t is not None:
-        if t.deleted_at is not None:
-            return t  # staff deleted it: not brought back
+        if t.deleted_at is not None or lab is not None:
+            return t  # staff deleted it: not brought back; a lab's failure is written once
         if t.status not in CLOSED and _last(db, t, SEEN_FIELD) != digest:
             what = f" ({details['summary']})" if details["summary"] else ""
             _comment(db, t, f"The same deployment was seen failing again{what}:\n\n" + _errors_text(details))
@@ -432,14 +450,37 @@ def _output(rng: Range) -> dict:
     return out if isinstance(out, dict) else {}
 
 
-def _details(rng: Range) -> dict:
+_LAB_BUILD = "the lab could not be built: "
+
+
+def _lab_error(lab) -> tuple[str, str, list[str]]:
+    """(summary, the build's own error, failed health checks) of a lab that gave up: its
+    session error, recorded when it failed (``lab_sessions._fail``), before any teardown."""
+    error = (lab.error or "").strip()
+    build = error[len(_LAB_BUILD) :] if error.startswith(_LAB_BUILD) else ""
+    try:
+        probes = json.loads(lab.probes or "[]")
+    except (TypeError, ValueError):
+        probes = []
+    checks = [
+        f"VM {p.get('node')}: {p.get('kind')} check failing ({p.get('detail') or 'no detail'})"
+        for p in probes
+        if isinstance(p, dict) and not p.get("ok")
+    ]
+    return error.splitlines()[0][:300] if error else "", build, checks
+
+
+def _details(rng: Range, lab=None) -> dict:
     """The failure as the worker decided it: its ``error_message`` (worker/range_alloc.
     build_outcome: every blocking item, ``VM <name>: ...``, after a one-line summary) grouped
-    per VM, and the stored build timings."""
-    items = [i.strip() for i in (rng.error_message or "").split("; ") if i.strip()]
+    per VM, and the stored build timings. A lab's comes from its session (``_lab_error``)."""
+    lab_summary, error, checks = _lab_error(lab) if lab is not None else ("", rng.error_message or "", [])
+    items = [i.strip() for i in error.split("; ") if i.strip()] + checks
     summary = ""
     if items and (head := _HEADER.match(items[0])):
         summary, items[0] = head["summary"], items[0][head.end() :]
+    if lab is not None:
+        summary = summary or lab_summary  # a lab not ready in time has no build error, only its own
     per_vm: dict[str, list[str]] = {}
     for item in items[:MAX_ERROR_LINES]:
         m = _VM_ITEM.match(item)
@@ -460,7 +501,7 @@ def _first_failure(rng: Range, details: dict) -> str:
 
 
 def _subject(rng: Range, details: dict, lab=None) -> str:
-    what = "Student lab build failed" if lab is not None else "Range build failed"
+    what = "Student lab failed to start" if lab is not None else "Range build failed"
     return f"{what}: {rng.name or rng.id} ({_first_failure(rng, details)})"
 
 
@@ -492,9 +533,9 @@ def _body(rng: Range, key: str, details: dict, lab=None) -> str:
         ]
     else:
         intro = [
-            f"A Student's lab build (range **{rng.name or rng.id}**) failed. As for every lab, the failed "
-            "range is torn down to free its capacity and the Student can start the lab again; these "
-            "errors are what the build left.",
+            f"A Student's lab (range **{rng.name or rng.id}**) failed before it was ready. As for every lab, "
+            "its range is torn down to free its capacity and the Student can start the lab again; these "
+            "errors are what the lab recorded when it gave up.",
             "",
             f"- Range: {rng.name or ''} (/ranges/{rng.id})",
             f"- Lab session: /labs/{lab.id}",
