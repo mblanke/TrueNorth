@@ -27835,6 +27835,42 @@
         "title": "VmInventoryOut",
         "type": "object"
       },
+      "WikiDocsLoadOut": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "kept": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Kept",
+            "type": "array"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "updated",
+          "unchanged",
+          "skipped"
+        ],
+        "title": "WikiDocsLoadOut",
+        "type": "object"
+      },
       "WikiImageOut": {
         "properties": {
           "content_type": {
@@ -59371,6 +59407,33 @@
         "summary": "Get Transcript",
         "tags": [
           "transcript"
+        ]
+      }
+    },
+    "/wiki/docs/load": {
+      "post": {
+        "description": "Create the built-in spaces and pages this tenant lacks and refresh the ones nobody has edited.",
+        "operationId": "load_docs_wiki_docs_load_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiDocsLoadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Load Docs",
+        "tags": [
+          "wiki"
         ]
       }
     },

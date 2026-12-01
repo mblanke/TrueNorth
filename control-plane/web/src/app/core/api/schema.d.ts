@@ -10093,6 +10093,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wiki/docs/load": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Load Docs
+         * @description Create the built-in spaces and pages this tenant lacks and refresh the ones nobody has edited.
+         */
+        post: operations["load_docs_wiki_docs_load_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/wiki/images/{image_id}": {
         parameters: {
             query?: never;
@@ -22428,6 +22448,22 @@ export interface components {
             total?: number;
             /** Vms */
             vms?: components["schemas"]["InventoryVmOut"][];
+        };
+        /** WikiDocsLoadOut */
+        WikiDocsLoadOut: {
+            /** Created */
+            created: number;
+            /**
+             * Kept
+             * @default []
+             */
+            kept?: string[];
+            /** Skipped */
+            skipped: number;
+            /** Unchanged */
+            unchanged: number;
+            /** Updated */
+            updated: number;
         };
         /** WikiImageOut */
         WikiImageOut: {
@@ -41442,6 +41478,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    load_docs_wiki_docs_load_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WikiDocsLoadOut"];
                 };
             };
         };

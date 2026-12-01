@@ -9,7 +9,7 @@ app, so without ``ENV PYTHONPATH=/app`` every later lazy ``import scenario_engin
 in the running worker. In CI's compose stack that recorded every inject as
 "scenario-engine not importable" and silently left detection scoring off.
 
-Both Dockerfiles also copy ``content/catalogue`` and ``content/mitre`` from a named
+Both Dockerfiles also copy ``content/catalogue`` and ``content/mitre`` (the API image also ``content/wiki``) from a named
 ``content`` context, so the images carry what compose once mounted from the checkout (Helm
 mounts no checkout). A build site without the context fails at build time, which for
 release.yml means at tag time, after CI was green. Cheap checks, no Docker needed.
@@ -99,7 +99,8 @@ def test_the_dockerfiles_still_need_their_contexts():
     assert required_contexts(API) == {"content"}
     for build_dir in IMAGES.values():
         copied = {src for name, src in context_copies(build_dir) if name == "content"}
-        assert copied == {"catalogue", "mitre"}, build_dir
+        # the API image also carries the wiki's built-in documentation (app/wiki_seed.py)
+        assert copied == {"catalogue", "mitre"} | ({"wiki"} if build_dir == API else set()), build_dir
 
 
 def test_the_dockerfile_keeps_app_on_the_python_path():
