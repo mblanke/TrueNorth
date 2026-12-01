@@ -468,3 +468,24 @@
   - joined members lose non-AD DNS (no forwarder on the DC);
   - the on-site Windows 11 checklist is in runbook §7.4.
 - Next: at the office, build medium-enterprise and run the runbook §7.4 checks.
+
+## 2026-12-01 (Mac) — small-enterprise range fixes for #621 (branch fix/621-small-enterprise-range)
+
+- Items 1-3 and 5-9 of #621 (item 4, Windows ping, is the probe-node PR). PR opened, not merged.
+  Not run on hardware.
+- New: `worker/provisioners/vsphere_domain_setup.py` (domain users from accounts declared on the
+  forest-root DC, w32tm reliable + LocalClockDispersion 0, DNS query/Analytical logging, forwarder
+  to a pfSense gateway, lockout 5/15/15 in the Default Domain Policy); `accounts[].groups`
+  (Linux, API + schema + cloud-init); catalogue `post: [capture_group]`; template `time_source`
+  (timesyncd, pfSense ntpd); pfSense logs template rules, unbound `local-zone "." static`, quiet
+  block of its own DNS; members reboot before the join when their clock is off the host's
+  (RealTimeIsUniversal); Student consoles for a proven domain user go to the joined workstations.
+- small-enterprise template: `student`, `student2` domain users on dc-01, analyst groups,
+  jump-box tools, 3268/3269, `time_source: dc-01`. Site templates are not reloaded (#573): paste
+  the template on TN-MGMT01 by hand; re-run the depot prefetch for the new apt packages.
+- Open / site checks: runbook §7.5. First: lockout 5 may lock the members' local Administrator
+  (Windows 11 22H2+); if so, move lockout to a fine-grained password policy before merging.
+  Not done: a read-only Student login on fw-01, a WinRM/PowerShell client on jump-box.
+- Overlaps: #615 (catalogue, vsphere_api), #617 (pfsense_config), #618 (template), #620
+  (vsphere_roles, vsphere_api, vsphere_guest).
+

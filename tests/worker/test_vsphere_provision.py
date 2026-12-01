@@ -1881,7 +1881,8 @@ class TestDomainMembers:
         assert joins[f"{R8}-ws01"][2:] == (f"{R8}-dc01", "CORP\\Administrator", dc_password, ws_password)
         ws01 = _vm_out(result, "ws01")
         assert ws01["ad_join"] == {"status": "ok", "detail": "joined", "domain": "corp.range.local",
-                                   "dc": f"{R8}-dc01"}
+                                   "dc": f"{R8}-dc01", "client": True}  # a workstation (consoles, #621)
+        assert _vm_out(result, "files")["ad_join"]["client"] is False  # a member server
         assert "ad_join" not in _vm_out(result, "ws02") and "ad_join" not in _vm_out(result, "dc01")
         dumped = json.dumps(result.__dict__, default=str)
         assert dc_password not in dumped and ws_password not in dumped

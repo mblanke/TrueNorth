@@ -258,7 +258,44 @@ def test_before_the_join_the_rtc_is_read_as_utc_and_the_clock_follows_the_domain
     assert "-Name RealTimeIsUniversal -PropertyType DWord -Value 1" in clock
     assert "w32tm.exe /config /syncfromflags:domhier /update" in clock
     assert "ToUnixTimeSeconds()" in clock and "exit 10" in clock
+    # A Windows 11 clone's first-logon commands delete the autologon password first (#621 review).
+    assert clock.index("-Name DefaultPassword") < clock.index("RealTimeIsUniversal")
     assert reboots == [100] and out["detail"] == "joined corp.range.local (domain controller r-dc01)"
+
+
+def test_the_clock_is_compared_with_the_guests_esxi_host_not_the_worker():
+    import datetime as dt
+
+    from worker.provisioners import vsphere_roles as roles
+
+    stamp = dt.datetime(2026, 12, 1, 18, 0, tzinfo=dt.UTC)
+    host = SimpleNamespace(configManager=SimpleNamespace(dateTimeSystem=SimpleNamespace(QueryDateTime=lambda: stamp)))
+    session = SimpleNamespace(vm=SimpleNamespace(runtime=SimpleNamespace(host=host)))
+    assert roles.host_clock(session) == stamp.timestamp()
+    s = FakeSession()
+    s.vm = session.vm
+    dj.join(_session_for(s), _plan(), 100, lambda session, d: None)
+    assert f"- {int(stamp.timestamp())})" in dict(s.ran)["domain-clock"]
+    assert roles.host_clock(SimpleNamespace(vm=None)) > stamp.timestamp() - 10**9  # no host: the worker's
+
+
+def test_a_reboot_slower_than_its_grace_is_waited_out_before_the_join():
+    s = FakeSession({"domain-clock": [10, 0], "domain-join": [3010]})
+    calls = {"n": 0}
+    run = s.run
+
+    def flaky(cmd, deadline):
+        if cmd.label == "domain-clock" and calls["n"] == 1:
+            calls["n"] += 1
+            raise RuntimeError("guest is restarting")
+        if cmd.label == "domain-clock":
+            calls["n"] += 1
+        return run(cmd, deadline)
+
+    s.run = flaky
+    out = dj.join(_session_for(s), _plan(), 100, lambda session, d: None)
+    assert out["status"] == "ok" and "clock" not in out["detail"]
+    assert s.labels().count("domain-clock") == 2
 
 
 def test_a_clock_off_the_workers_is_fixed_by_a_reboot_before_the_join():
@@ -275,7 +312,7 @@ def test_a_clock_off_the_workers_is_fixed_by_a_reboot_before_the_join():
 @pytest.mark.parametrize(
     ("codes", "raise_on", "text"),
     [
-        ({"domain-clock": [10]}, "", "more than 120s off the worker's after a reboot"),
+        ({"domain-clock": [10]}, "", "more than 120s off its host's after a reboot"),
         ({"domain-clock": [7]}, "", "could not be checked (failed, exit 7)"),
         ({}, "domain-clock", "could not be checked (RuntimeError)"),
     ],

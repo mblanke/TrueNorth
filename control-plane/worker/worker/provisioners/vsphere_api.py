@@ -2848,6 +2848,9 @@ class VsphereAPIProvisioner(BaseProvisioner):
                         except Exception as exc:  # noqa: BLE001
                             res = domain_join.outcome(plan, "failed", self._redact(exc, vm_def, by_name[plan.dc_name]))
             res = res or domain_join.outcome(plan, "failed", "no outcome")
+            # A Windows client (a workstation): where a Student signs in with a domain account
+            # (app/classes/consoles.py account_machines, #621).
+            res["client"] = infra.windows_client(vm_def)
             out["ad_join"] = res
             if res["status"] != "ok":
                 # An error (partial, as a failed role) and a warning: the stored range output

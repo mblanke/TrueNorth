@@ -265,6 +265,18 @@ def test_a_folder_that_cannot_be_locked_down_gets_no_password():
     assert out["status"] == "failed" and s.sent == [] and s.labels() == ["role-setup-init"]
 
 
+def test_no_pfsense_gateway_means_no_forwarder_and_says_so():
+    s = FakeSession()
+    out = ds.run(_session_for(s), ds.plan(_dc()), 100)
+    assert out["status"] == "ok" and out["settings"]["dns_forwarder"] == "skipped"
+    assert "$gw = ''" in dict(s.ran)["domain-settings"]
+
+
+def test_a_missing_lockout_line_is_inserted_with_crlf():
+    script = ds.DOMAIN_SCRIPT
+    assert "-replace '(?m)^\\[System Access\\]\\r?\\n', \"[System Access]`r`n$line`r`n\"" in script
+
+
 def test_a_dc_with_no_other_accounts_still_gets_its_settings():
     s = FakeSession()
     out = ds.run(_session_for(s), _plan(_accounts=[_acct("Administrator", ADMIN_PW, True)]), 100)

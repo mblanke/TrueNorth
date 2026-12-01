@@ -151,7 +151,7 @@ try {
   foreach ($kv in @(@('LockoutBadCount', __COUNT__), @('ResetLockoutCount', __WINDOW__), @('LockoutDuration', __DURATION__))) {
     $line = "$($kv[0]) = $($kv[1])"
     if ($text -match "(?m)^$($kv[0])\\s*=[^\\r\\n]*") { $text = $text -replace "(?m)^$($kv[0])\\s*=[^\\r\\n]*", $line }
-    else { $text = $text -replace '(?m)^\\[System Access\\]\\s*$', "[System Access]`r`n$line" }
+    else { $text = $text -replace '(?m)^\\[System Access\\]\\r?\\n', "[System Access]`r`n$line`r`n" }
   }
   [IO.File]::WriteAllText($inf, $text, [Text.Encoding]::Unicode)
   $dn = "CN=$gpo,CN=Policies,CN=System,$($d.DistinguishedName)"
@@ -322,11 +322,13 @@ def run(session_for: Callable[[guest.GuestCredentials], object], p: SetupPlan, d
             problems.append(f"user {acct.username} {USER_CODES.get(code, f'{result} (exit {code})')}")
         result, code = session.run(domain_command(p), deadline)
         settings = settings_of(code if result in ("ok", "failed") else None)
+        if not p.gateway and settings["dns_forwarder"] == "ok":
+            settings["dns_forwarder"] = "skipped"  # no pfSense gateway to forward to: root hints as they were
         if result != "ok" or code == AD_NOT_READY:
             problems.append(
                 f"domain settings {USER_CODES[AD_NOT_READY] if code == AD_NOT_READY else result} (exit {code})"
             )
-        elif failed := [k for k, v in settings.items() if v != "ok"]:
+        elif failed := [k for k, v in settings.items() if v == "failed"]:
             problems.append(f"not applied: {', '.join(failed)}")
     except Exception as exc:  # noqa: BLE001 — reported (scrubbed), never raised past the VM
         return outcome(p, "failed", f"guest operations: {products._err(exc)}", users_ok)

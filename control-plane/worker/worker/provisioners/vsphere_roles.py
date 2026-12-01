@@ -172,8 +172,14 @@ def install(session: guest.GuestSession, vm_def: dict, deadline: float, reboot_f
 # boot would write the RTC back as local time), so a clock that is off means a reboot first.
 CLOCK_REBOOT = 10
 CLOCK_MAX_SKEW = 120  # seconds
+# A Windows 11 clone's first-logon commands (WINDOWS_CLIENT_RUN_ONCE, vsphere_infra) delete the
+# autologon password a moment after the login works: never reboot before they have.
 CLOCK_SCRIPT = (
-    "$ErrorActionPreference = 'Stop'\n" + RTC_UTC + "\n"
+    "$ErrorActionPreference = 'Stop'\n"
+    "$winlogon = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'\n"
+    "$until = (Get-Date).AddSeconds(180)\n"
+    "while ((Get-ItemProperty -Path $winlogon -Name DefaultPassword -ErrorAction SilentlyContinue) "
+    "-and (Get-Date) -lt $until) { Start-Sleep -Seconds 5 }\n" + RTC_UTC + "\n"
     "& w32tm.exe /config /syncfromflags:domhier /update | Out-Null\n"
     "$skew = [Math]::Abs([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - __EPOCH__)\n"
     f"if ($skew -gt {CLOCK_MAX_SKEW}) {{ exit {CLOCK_REBOOT} }}\n"
@@ -186,23 +192,39 @@ def clock_command(epoch: int) -> guest.GuestCommand:
                       frozenset({0, CLOCK_REBOOT}))
 
 
-def utc_clock(session: guest.GuestSession, deadline: float, reboot_fn=reboot, now=time.time) -> str:
-    """Run CLOCK_SCRIPT; when the guest's clock is more than CLOCK_MAX_SKEW off the worker's,
-    reboot once (the RTC is then read as UTC) and check again. "" when the clock is right,
-    else why not. Never raises: the join goes ahead either way and its outcome says so."""
+def host_clock(session) -> float:
+    """The UTC time (epoch seconds) of the ESXi host the guest runs on: the clock its hardware
+    clock and its DC (VMware Tools time sync) follow. The worker's own clock when the host
+    cannot be asked."""
+    try:
+        stamp = session.vm.runtime.host.configManager.dateTimeSystem.QueryDateTime()
+        return float(stamp.timestamp())
+    except Exception:  # noqa: BLE001 — no host to ask (a fake, a permission): the worker's clock
+        return time.time()
+
+
+def utc_clock(session: guest.GuestSession, deadline: float, reboot_fn=reboot, now=None) -> str:
+    """Run CLOCK_SCRIPT; when the guest's clock is more than CLOCK_MAX_SKEW off its host's
+    (``host_clock``), reboot once (the RTC is then read as UTC) and check again. "" when the
+    clock is right, else why not. Never raises: the join goes ahead either way and its
+    outcome says so."""
+    clock = now or (lambda: host_clock(session))
     result, code = "not run", None
     try:
-        for attempt in range(2):
-            result, code = session.run(clock_command(int(now())), deadline)
-            if result == "ok" and code == 0:
-                return ""
-            if result != "ok" or attempt:
-                break
+        result, code = session.run(clock_command(int(clock())), deadline)
+        if result == "ok" and code == CLOCK_REBOOT:
             reboot_fn(session, deadline)
+            try:
+                result, code = session.run(clock_command(int(clock())), deadline)
+            except Exception:  # noqa: BLE001 — a reboot slower than REBOOT_GRACE: once more
+                session.wait_ready(deadline)
+                result, code = session.run(clock_command(int(clock())), deadline)
     except Exception as exc:  # noqa: BLE001 — reported in the join's outcome
         return f"its clock could not be checked ({type(exc).__name__})"
+    if result == "ok" and code == 0:
+        return ""
     if result == "ok":
-        return f"its clock is more than {CLOCK_MAX_SKEW}s off the worker's after a reboot"
+        return f"its clock is more than {CLOCK_MAX_SKEW}s off its host's after a reboot"
     return f"its clock could not be checked ({result}, exit {code})"
 
 

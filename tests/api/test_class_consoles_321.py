@@ -923,7 +923,7 @@ def _domain_range(db, ann_range_id, *, joined="ok", users=("student",)) -> Range
     r8 = str(rng.id)[:8]
     rng.provisioner_output = json.dumps({"vms": [
         {"vm_id": "vm-ws1", "name": f"{r8}-ws1", "node_id": "ws1", "status": "running",
-         "ad_join": {"status": joined, "domain": "range.local", "dc": f"{r8}-dc"}},
+         "ad_join": {"status": joined, "domain": "range.local", "dc": f"{r8}-dc", "client": True}},
         {"vm_id": "vm-dc", "name": f"{r8}-dc", "node_id": "dc", "status": "running",
          "domain_setup": {"status": "ok", "domain": "range.local", "users": list(users)}}]})
     db.query(RangeCredential).filter(RangeCredential.range_id == rng.id, RangeCredential.machine == "ws1").delete()
@@ -975,15 +975,24 @@ def test_account_machines_rules():
     def vm(node, **kw):
         return {"name": f"{r8}-{node}", "node_id": node, **kw}
 
-    dc = vm("dc", domain_setup={"status": "partial", "domain": "a.local", "users": ["student"]})
+    dc = vm("dc", domain_setup={"status": "partial", "domain": "a.local", "users": ["student", "helpdesk"]})
     dc_b = vm("dcb", domain_setup={"status": "ok", "domain": "b.local", "users": ["student"]})
-    ws1 = vm("ws1", ad_join={"status": "ok", "domain": "a.local"})
-    ws2 = vm("ws2", ad_join={"status": "failed", "domain": "a.local"})
-    ws3 = vm("ws3", ad_join={"status": "ok", "domain": "b.local"})
-    r = rng(dc, dc_b, ws1, ws2, ws3)
-    assert account_machines(r, [("dc", "student")]) == {"ws1"}
-    assert account_machines(r, [("dc", "student2")]) == {"dc"}  # not proven: as before
-    assert account_machines(r, [("dc", "student"), ("dc", "Administrator")]) == {"ws1", "dc"}  # lab session
-    assert account_machines(r, [("dcb", "student")]) == {"ws3"}
-    assert account_machines(rng(), [("dc", "student")]) == {"dc"}  # not built yet
-    assert account_machines(SimpleNamespace(id=rid, provisioner_output="{oops"), [("x", "y")]) == {"x"}
+    ws1 = vm("ws1", ad_join={"status": "ok", "domain": "a.local", "client": True})
+    ws2 = vm("ws2", ad_join={"status": "failed", "domain": "a.local", "client": True})
+    fs1 = vm("fs1", ad_join={"status": "ok", "domain": "a.local", "client": False})  # a member server
+    ws3 = vm("ws3", ad_join={"status": "ok", "domain": "b.local", "client": True})
+    r = rng(dc, dc_b, ws1, ws2, fs1, ws3)
+    assert account_machines(r, [("dc", "student", "user")]) == {"ws1"}
+    assert account_machines(r, [("dc", "student2", "user")]) == {"dc"}  # not proven: as before
+    assert account_machines(r, [("dc", "helpdesk", "admin")]) == {"dc"}  # a domain admin keeps the DC
+    assert account_machines(r, [("dc", "student", "user"), ("dc", "Administrator", "admin")]) == {"ws1", "dc"}
+    assert account_machines(r, [("dcb", "student", "user")]) == {"ws3"}
+    assert account_machines(rng(), [("dc", "student", "user")]) == {"dc"}  # not built yet
+    assert account_machines(SimpleNamespace(id=rid, provisioner_output="{oops"), [("x", "y", "user")]) == {"x"}
+    # Odd output never raises and never widens: users not a list, a substring, a domain not a string.
+    odd = rng(vm("dc", domain_setup={"domain": "a.local", "users": 5}), ws1)
+    assert account_machines(odd, [("dc", "student", "user")]) == {"dc"}
+    odd = rng(vm("dc", domain_setup={"domain": "a.local", "users": "student"}), ws1)
+    assert account_machines(odd, [("dc", "stud", "user")]) == {"dc"}
+    odd = rng(vm("dc", domain_setup={"domain": ["a.local"], "users": ["student"]}), ws1)
+    assert account_machines(odd, [("dc", "student", "user")]) == {"dc"}

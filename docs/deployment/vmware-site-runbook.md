@@ -931,14 +931,15 @@ in `vms[].domain_setup`):
   Domain Users only; `role: admin`: also Domain Admins). Each password goes into
   `C:\TrueNorth\deploy` by guest file transfer, is read and deleted by the script, and is
   proven with `ValidateCredentials`. Only a proven user is marked set on the Credentials panel.
-  A Student's console for such an account is on the domain's joined members, not on the DC
+  A Student's console for such a `role: user` account is on the domain's joined Windows client
+  workstations, not on the DC or member servers
   (`app/classes/consoles.py` `account_machines`). After a lab reset the new password is
   proven the same way in the guest, since Domain Users may not log on to a DC;
 - the DC is the domain's reliable time source (`w32tm /config /reliable:yes`,
   `LocalClockDispersion` 0, or systemd-timesyncd and ntpd refuse it for its root distance),
   and VMware Tools' periodic time sync is turned on for the DC only;
 - DNS query logging (`%SystemRoot%\System32\dns\dns.log`) and the DNS Server Analytical log;
-- when the DC's gateway is the range's pfSense firewall, names outside the domain are
+- when the DC's gateway is the range's pfSense firewall (else `dns_forwarder: skipped`), names outside the domain are
   forwarded to it, with root hints off;
 - last, account lockout: 5 attempts, 15 minutes, written into the Default Domain Policy
   (`GptTmpl.inf`, version raised) so a policy refresh keeps it. It also reaches the members'
@@ -946,7 +947,7 @@ in `vms[].domain_setup`):
 
 Windows reads the hardware clock as UTC (`RealTimeIsUniversal`): the DC from the reboot after
 its role install, a member from a reboot before its domain join when its clock is more than
-120 s off the worker's (the flag only takes effect at boot), so it joins in step with the DC.
+120 s off its ESXi host's (the flag only takes effect at boot), so it joins in step with the DC.
 vSphere keeps a VM's clock in UTC, and a range in Eastern was 5 h ahead in UTC before this.
 Members follow the domain hierarchy. A template's `time_source: <node id>` points Ubuntu and
 Debian VMs (cloud-init, systemd-timesyncd) and the pfSense firewall (ntpd) at that node;
