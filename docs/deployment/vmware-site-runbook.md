@@ -507,6 +507,13 @@ Use soc-training, or a small PO range. Check:
       first permitted exception (the depot on 8081); keep that exception allowed, or the
       route check stays inconclusive (with no exception configured it is advisory). In
       `enforce` mode a range not proven isolated fails and is powered off
+- [ ] from the jump host, every range Windows VM answers ping (`vms[].icmp_echo.status`
+      `ok`). The build adds one inbound Windows Firewall rule,
+      `TrueNorth-Range-ICMPv4-Echo-In`: ICMPv4 echo request only, on the Domain, Private and
+      Public profiles (`worker/provisioners/vsphere_icmp_echo.py`). It is added in the
+      Administrator login that verifies the VM's accounts, or by the reconcile task once a
+      late Sysprep has finished. A VM whose Administrator is never verified gets no rule;
+      its range shows the account warning
 - [ ] the pfSense LAN interface is the `.1` of each range subnet
 - [ ] Security Onion is set up (`securityonion.status` `ok`, see **7.2**) and sees traffic
       on the monitoring port group (promiscuous mode is enabled only there)

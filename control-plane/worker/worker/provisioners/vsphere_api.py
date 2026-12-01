@@ -89,6 +89,7 @@ from . import vsphere_credcheck as credcheck
 from . import vsphere_customization as customization
 from . import vsphere_domain_join as domain_join
 from . import vsphere_guest as guest
+from . import vsphere_icmp_echo as icmp_echo
 from . import vsphere_infra as infra
 from . import vsphere_inventory as inventory
 from . import vsphere_macs as macs
@@ -2408,6 +2409,14 @@ class VsphereAPIProvisioner(BaseProvisioner):
             return False
         return True
 
+    def _icmp_echo_sync(self, si, vm_def: dict, vm_id: str, deadline: float) -> dict:
+        """The inbound ICMPv4 echo rule (vsphere_icmp_echo), as the verified Administrator."""
+        password = next(a.password.reveal() for a in vm_def.get("_accounts") or []
+                        if a.username.casefold() == guest.WINDOWS_ADMIN)
+        creds = guest.GuestCredentials("windows", "Administrator", guest.Secret(password))
+        return icmp_echo.allow(guest.GuestSession(si.content, self._vm(si, vm_id), creds, poll=self._guest_poll),
+                               deadline)
+
     async def _verify_accounts(self, si, vm_defs: list[dict], vms_out: list[dict], start: float,
                                warnings: list[str]) -> None:
         """Report on every built VM the accounts that were verified to exist
@@ -2445,6 +2454,11 @@ class VsphereAPIProvisioner(BaseProvisioner):
                     if await asyncio.to_thread(self._windows_admin_sync, si, vm_def, out["vm_id"],
                                                deadline(self._install_timeout)):
                         verified = planned
+                        # Answer ping from inside the range (vsphere_icmp_echo), in the same login.
+                        out["icmp_echo"] = await asyncio.to_thread(self._icmp_echo_sync, si, vm_def, out["vm_id"],
+                                                                   deadline(icmp_echo.TIMEOUT))
+                        if note := icmp_echo.warning(out["name"], out["icmp_echo"]):
+                            warnings.append(note)
             if missing := [n for n in planned if n not in verified]:
                 warnings.append(f"VM {out['name']}: account(s) not verified, recorded as not set: "
                                 f"{', '.join(missing)}")
@@ -3023,6 +3037,9 @@ class VsphereAPIProvisioner(BaseProvisioner):
                                 admin = next((a for a in accts if a.username.casefold() == guest.WINDOWS_ADMIN), None)
                                 sysprep["template_login"] = await asyncio.to_thread(
                                     self._windows_template_check_sync, v["vm_id"], admin)
+                                if admin is not None:  # the build's own login could not add it (vsphere_icmp_echo)
+                                    sysprep["icmp_echo"] = await asyncio.to_thread(
+                                        self._windows_icmp_echo_sync, v["vm_id"], admin)
                             reasons = (verdict.pop("not_ready", ""), sysprep.pop("not_ready", ""))
                             verdict.update(sysprep, **({"not_ready": "; ".join(r for r in reasons if r)}
                                                        if any(reasons) else {}))
@@ -3050,6 +3067,17 @@ class VsphereAPIProvisioner(BaseProvisioner):
             return credcheck.check(session_for, "windows", proven=proven)
         except Exception as exc:  # noqa: BLE001 — never a pass
             return {"status": credcheck.INCONCLUSIVE, "detail": f"not checked ({type(exc).__name__})"}
+
+    def _windows_icmp_echo_sync(self, vm_id: str, admin: guest.RangeAccount) -> dict:
+        """The inbound ICMPv4 echo rule (vsphere_icmp_echo) on a Windows VM whose Sysprep
+        finished after the build, as its own Administrator. Never raises."""
+        try:
+            si = self._soap()
+            creds = guest.GuestCredentials("windows", admin.username, admin.password)
+            session = guest.GuestSession(si.content, self._vm(si, vm_id), creds, poll=self._guest_poll)
+            return icmp_echo.allow(session, time.monotonic() + icmp_echo.TIMEOUT)
+        except Exception as exc:  # noqa: BLE001 — recorded on the VM
+            return {"status": "failed", "detail": f"guest operation failed ({type(exc).__name__})"}
 
     async def _rollback(self, si, range_id: str, networks: list[dict], errors: list[str]) -> None:
         """Best effort: remove what a failed build created (its VMs already removed themselves)."""
