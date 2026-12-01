@@ -8,7 +8,7 @@ description: |
   exercises including APT simulations and purple team operations.
 author: TrueNorth Range
 difficulty: advanced
-vm_count: 56  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
+vm_count: 57  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
 
 network:
   vlans:
@@ -342,8 +342,6 @@ nodes:
     os: windows-server-2022
     vlan: server_vlan
     ip: "10.50.102.40"
-    # This zone's isolation probe (see "Isolation probes" below).
-    probe: true
     specs: { cores: 4, memory_mb: 16384, disk_gb: 200 }
     services: [iis, dotnet_runtime]
 
@@ -628,7 +626,8 @@ nodes:
   # every zone is measured from a `probe: true` node whose accounts are all staff-only.
   # An existing host serves only if it is single-homed, its accounts are all staff-only
   # and no course step names it (a course may hand Students its admin login);
-  # server_vlan uses erp01, cloud_hybrid arc01. network_monitoring is SPAN only
+  # cloud_hybrid uses arc01 (a probe's resolver must be its gateway: a domain-joined
+  # Windows host resolves through the DC). network_monitoring is SPAN only
   # (no addresses): nothing can probe from it. Every other zone gets its own probe;
   # each tn-probe-<zone> VM is minimal: one staff login, no services, the zone's .240, and
   # labelled TrueNorth infrastructure, out of scope (its one tag, truenorth-infrastructure,
@@ -652,6 +651,17 @@ nodes:
     os: ubuntu-2404
     vlan: corporate_lan
     ip: "10.50.101.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-server_vlan
+    name: TrueNorth Isolation Probe (server_vlan)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: server_vlan
+    ip: "10.50.102.240"
     probe: true
     specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
 
@@ -700,10 +710,10 @@ nodes:
     specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
 
 resource_totals:
-  total_vms: 56
-  total_cores: 148
-  total_memory_gb: 381
-  total_disk_gb: 7542
+  total_vms: 57
+  total_cores: 149
+  total_memory_gb: 382
+  total_disk_gb: 7574
 
 # Accounts TrueNorth sets at deploy (ADR 0012 §12); every machine not listed keeps its
 # implicit staff login (the built-in Administrator, the Linux build user). Declared here:
@@ -711,9 +721,9 @@ resource_totals:
 accounts:
   - { machine: tn-probe-dmz, username: ubuntu, generate: true, role: admin, student_visible: false }
   - { machine: tn-probe-corporate_lan, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-server_vlan, username: ubuntu, generate: true, role: admin, student_visible: false }
   - { machine: tn-probe-security_vlan, username: ubuntu, generate: true, role: admin, student_visible: false }
   - { machine: tn-probe-ot_scada, username: ubuntu, generate: true, role: admin, student_visible: false }
   - { machine: tn-probe-management, username: ubuntu, generate: true, role: admin, student_visible: false }
   - { machine: tn-probe-ad_forest_b, username: ubuntu, generate: true, role: admin, student_visible: false }
-  - { machine: erp01, username: Administrator, generate: true, role: admin, student_visible: false }
   - { machine: arc01, username: ubuntu, generate: true, role: admin, student_visible: false }

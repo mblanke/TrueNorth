@@ -107,9 +107,9 @@ lab_setup:
   setup: 'Range on the large-enterprise template. Confirm the ids01 mirror is collecting device
     segment traffic and the fw01 rule list is readable from jump01. Values the Student should
     find: fw01 holds interfaces on dmz, corporate_lan, server_vlan, security_vlan, management,
-    ad_forest_b and cloud_hybrid, and none on the device segment; the rule list holds ot-isolation
-    (deny ot_scada to corporate_lan), which fw01 cannot enforce without an interface on that
-    segment and ot-fw01 enforces; the device segment sits behind ot-fw01, its gateway, whose only
+    ad_forest_b and cloud_hybrid, and none on the device segment, so fw01's rule list names the
+    device segment nowhere (the range's ot-isolation rule, deny ot_scada to corporate_lan, is
+    built only on ot-fw01); the device segment sits behind ot-fw01, its gateway, whose only
     other leg is a NATed uplink on corporate_lan, and nothing routes into it.'
 - module: 2
   setup: 'Range on the large-enterprise template. Confirm the fw01 rule list is readable from

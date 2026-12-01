@@ -202,7 +202,7 @@ def test_a_single_nic_firewall_is_drawn_where_it_is_built():
 def test_large_enterprise_is_drawn_whole():
     diagram, notes = rd.template_picture(_text("large-enterprise"))
     zones, nodes, links = _split(diagram["cells"])
-    assert (len(zones), len(nodes), notes) == (9, 56, [])  # 50 hosts, 6 isolation probes
+    assert (len(zones), len(nodes), notes) == (9, 57, [])  # 50 hosts, 7 isolation probes
     # ot-fw01 now also links ot_scada to corporate_lan (its upstream NIC, owner decision 2026-12-01).
     assert {link["source"]["id"] for link in links} == {"fw01", "ids01", "ot-fw01"}
     zone_names = {z["id"]: z["nodeData"]["label"] for z in zones}

@@ -163,7 +163,7 @@ host-requirement data.
 | `fw01` | pfsense | 10.10.40.1 |
 | `tn-probe-<zone>` (one per VLAN) | ubuntu-2404 | `.240` of each VLAN (isolation probes) |
 
-#### Large Enterprise (`large-enterprise`) — v1.0, 56 VMs
+#### Large Enterprise (`large-enterprise`) — v1.0, 57 VMs
 
 Full corporate environment: the largest shipped template by VM count. See
 `content/ranges/large-enterprise/template.yaml` for the node list.

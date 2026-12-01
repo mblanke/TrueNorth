@@ -30,6 +30,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -41,7 +42,7 @@ sys.path.insert(0, str(ROOT / "control-plane/api"))
 
 from app.range_credentials import accounts as account_rules  # noqa: E402
 from worker import range_isolation as ri  # noqa: E402
-from worker.pfsense_config import product_of  # noqa: E402
+from worker.pfsense_config import build_config, product_of  # noqa: E402
 from worker.provisioners.vsphere_guest import Secret  # noqa: E402
 from worker.provisioners.vsphere_infra import hostname, os_family, pick_edge  # noqa: E402
 from worker.render import render_topology  # noqa: E402
@@ -175,6 +176,9 @@ def test_probe_nodes_are_single_homed_servers(path):
     for node_id in ri.flagged_probes(template):
         vm = built[node_id]
         assert len(vm["nics"]) == 1, node_id
+        # Its resolver is its gateway (vsphere_infra netplan default), the server the DNS
+        # precondition asks: not a DC it was pointed at (noise agent ``dns``, a domain join).
+        assert not vm.get("dns") and not vm.get("ad_join"), f"{node_id}: resolves through another server"
         family = os_family(vm)
         assert family in ("linux", "windows"), node_id
         assert not account_rules.is_securityonion(str(vm.get("os") or "")), node_id
@@ -291,6 +295,34 @@ def test_the_resolver_name_is_the_appliances_built_host_name(path):
     for v in built:
         if os_family(v) == "appliance":
             assert ri.appliance_hostname(str(v["node_id"])) == hostname(v)
+
+
+@pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)
+def test_each_pfsense_gateway_resolves_on_its_zone_as_the_check_asks(path):
+    """The config the build gives a pfSense/OPNsense gateway (vsphere_api._plan_appliances: its
+    host name, the default domain) runs the resolver on the zone's interface and carries the
+    domain range_dns asks for."""
+    template = _load(path)
+    built = _built(template)
+    rules = (template.get("network") or {}).get("firewall_rules") or []
+    for v in built["vm_definitions"]:
+        product = product_of(v)
+        if not product:
+            continue
+        cfg = build_config(
+            v,
+            networks=built["network_definitions"],
+            rules=rules,
+            hostname=hostname(v),
+            product=product,
+            depot_host="10.30.32.10",
+        )
+        root = ET.fromstring(cfg.xml)
+        assert root.findtext("system/domain") == ri.APPLIANCE_DOMAIN
+        assert root.findtext("system/hostname") == ri.appliance_hostname(str(v["node_id"]))
+        active = set((root.findtext("unbound/active_interface") or "").split(","))
+        zone_keys = {i.key for i in cfg.interfaces if i.ip and not (i.key == "wan" and v["nics"][0].get("upstream"))}
+        assert zone_keys <= active, v["node_id"]
 
 
 @pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)

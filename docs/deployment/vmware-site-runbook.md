@@ -520,7 +520,7 @@ Use soc-training, or a small PO range. Check:
       (ubuntu-2404, 1 vCPU, 1 GB, no services, tag `truenorth-infrastructure`, one staff-only `ubuntu` login, the
       zone's `.240`). The card's *as measured from* line names each probe VM: check it is
       that node. VMs added per template: small-enterprise 3, medium-enterprise 4,
-      greyspace-internet 3, soc-training 4, cloud-security 5, large-enterprise 6, red-team 5,
+      greyspace-internet 3, soc-training 4, cloud-security 5, large-enterprise 7, red-team 5,
       red-vs-blue 6; the VLAN count does not change.
       What else every zone needs to grade *Isolated* (owner decisions 2026-12-01; checked per
       template by `test_every_zone_can_grade_isolated`): a self-test peer; a path to the edge
@@ -968,7 +968,7 @@ use about 34 of the vCPUs below. Recompute after any template change with
 | soc-training | 73 | 161 GB | 0 | 2 |
 | red-team | 72 | 154 GB | 0 | 2 |
 | red-vs-blue | 88 | 168 GB | 0 | 1 |
-| large-enterprise | 148 | 381 GB | 0 | 1 (disk: 7.4 TB provisioned; only fits thin) |
+| large-enterprise | 149 | 382 GB | 0 | 1 (disk: 7.4 TB provisioned; only fits thin) |
 
 Counts are per range type on an otherwise empty lab; mixed ranges share the same 158 vCPU
 (for example one red-team + one cloud-security = 127). The provisioner

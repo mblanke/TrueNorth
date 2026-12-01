@@ -423,8 +423,11 @@ def range_dns(output: dict, template: dict, range_id: str, z: dict | None = None
     ``isolation: {dns_server, internal_name}`` when it sets one, else **the zone's own gateway
     resolver** (owner decision 2026-12-01): a pfSense/OPNsense firewall holding the zone's
     gateway runs the DNS resolver on every zone interface (pfsense_config: DNS to the
-    firewall is always passed, and it resolves out of no WAN), and answers for its own name,
-    ``<hostname>.range.local``. So no firewall rule has to open DNS to a domain controller.
+    firewall is always passed; its recursive queries are stopped at the range edge) and
+    answers for its own name, ``<hostname>.range.local``. A probe's own resolver is that
+    gateway (a probe is never domain-joined or a noise agent:
+    tests/contracts/test_template_isolation_probes.py), so the precondition and the
+    external-name check ask the same server. So no firewall rule has to open DNS to a domain controller.
     A zone whose gateway is held by anything else (VyOS, which TrueNorth gives no resolver,
     or no range machine) has no DNS check of its own: the external name's silence then
     counts as proof on a passing self-test, as for a range without DNS."""

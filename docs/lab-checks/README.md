@@ -30,8 +30,8 @@ Every shipped template has small VMs named `tn-probe-<zone>` (guest hostname wit
 certifying that the range is isolated, not part of any exercise. **They are out of scope:
 Students do not attack, log in to or report them**, including in red-team and red-vs-blue,
 where they show up in scans. A Student who finds one has found nothing; tell them so.
-Their only login is staff-only. Three existing hosts also serve as probes and stay in
-scope as normal: soc-training `staging01`, large-enterprise `erp01` and `arc01` (no course names
+Their only login is staff-only. Two existing hosts also serve as probes and stay in
+scope as normal: soc-training `staging01` and large-enterprise `arc01` (no course names
 them).
 
 ## Summary
