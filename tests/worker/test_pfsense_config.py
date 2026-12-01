@@ -128,6 +128,15 @@ class TestSocTrainingEdge:
         # With template rules there is no blanket zone-to-zone allow.
         assert not [r for r in _rules(root) if "to every range zone" in (r.findtext("descr") or "")]
 
+    def test_reply_to_is_off_when_the_range_has_an_uplink(self):
+        # #612: pfSense adds reply-to (the WAN gateway) to rules on a WAN with a gateway,
+        # floating ones included, so the depot's replies (the depot is on the uplink network)
+        # went back out to the gateway instead of into the range.
+        _, root = _soc()
+        assert root.find("system/disablereplyto") is not None
+        _, isolated = _soc(uplink=False)
+        assert isolated.find("system/disablereplyto") is None  # no WAN gateway, nothing to switch off
+
     def test_trackers_are_unique(self):
         _, root = _soc()
         trackers = [r.findtext("tracker") for r in _rules(root)]

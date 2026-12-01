@@ -249,6 +249,12 @@ def build_config(
     _sub(system, "language", "en_US")
     _sub(system, "already_run_config_wizard")
     _sub(system, "disablenatreflection", "yes")
+    if has_uplink:
+        # A WAN with a gateway makes pfSense add reply-to (WAN gateway) to the rules on it,
+        # floating ones included. The depot sits on the uplink network itself, so its
+        # replies were sent back out to the gateway instead of into the range (#612,
+        # seen on the work site 2026-11-30: SYN-ACKs reached the WAN and went nowhere).
+        _sub(system, "disablereplyto", flag)
     if product == "pfsense":  # OPNsense runs the boot script from rc.syshook.d/early
         _sub(system, "earlyshellcmd", BOOT_COMMAND)
 
