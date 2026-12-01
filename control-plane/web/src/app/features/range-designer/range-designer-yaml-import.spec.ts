@@ -224,6 +224,21 @@ describe('range designer YAML import', () => {
       expect(byHostname(diagram.cells)['a']['nodeData']['template_extra']).toEqual({ cloud_init: { packages: ['nginx'] } });
     });
 
+    it('keeps the network firewall rules and a node domain-join opt-out for export', () => {
+      const rules = [{ name: 'corp-to-srv', src: 'corp', dst: 'srv', ports: [53, 88], action: 'allow' }];
+      const { diagram } = templateToDiagram({
+        name: 'x',
+        network: {
+          vlans: [{ id: 5, name: 'corp', cidr: '10.5.0.0/24' }, { id: 6, name: 'srv', cidr: '10.6.0.0/24' }],
+          firewall_rules: rules,
+        },
+        nodes: [{ id: 'ws1', os: 'windows-11', vlan: 'corp', ad_join: false }],
+      });
+      expect(diagram.cells[0]['nodeData']['template_network']).toEqual({ firewall_rules: rules });
+      expect(diagram.cells[1]['nodeData']['template_network']).toBeUndefined();
+      expect(byHostname(diagram.cells)['ws1']['nodeData']['template_extra']).toEqual({ ad_join: false });
+    });
+
     it('fills in missing fields with the same defaults as the server', () => {
       const { diagram, notes, zoneCount } = templateToDiagram({
         name: 'sparse',

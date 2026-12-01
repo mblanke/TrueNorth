@@ -13,6 +13,7 @@ and legacy exports still render.
 from __future__ import annotations
 
 import ipaddress
+import json
 import time
 import uuid
 from pathlib import Path
@@ -520,3 +521,43 @@ def test_host_count_matches_what_the_worker_builds(text):
     doc = yaml.safe_load(text)
     built = len(worker_render.render_topology(doc, "r-count", lambda a: a)["vm_definitions"])
     assert rt.count_template_hosts(text) == built
+
+
+def test_round_trip_keeps_what_the_domain_join_reads():
+    """#609: render.py decides each Windows member's domain join from the node (``ad_join``,
+    ``ad_domain``, the ``ad_join: false`` opt-out) and from ``network.firewall_rules``. A
+    template saved through the designer must render the same joins and keep its rules."""
+    rules = [{"name": "corp-to-srv", "src": "corp", "dst": "srv", "ports": [53, 88, 135, 389, 445, "49152-65535"],
+              "action": "allow"}]
+    original = {
+        "name": "join",
+        "network": {"vlans": [{"id": 10, "name": "corp", "cidr": "10.70.10.0/24"},
+                              {"id": 20, "name": "srv", "cidr": "10.70.20.0/24"},
+                              {"id": 30, "name": "lab", "cidr": "10.70.30.0/24"}],
+                    "firewall_rules": rules},
+        "nodes": [{"id": "dc01", "role": "domain_controller", "os": "windows-server-2022", "vlan": "srv",
+                   "services": ["active_directory"],
+                   "ad_forest": "corp.test"},
+                  {"id": "ws01", "role": "workstation", "os": "windows-11", "vlan": "corp"},
+                  {"id": "ws02", "role": "workstation", "os": "windows-11", "vlan": "corp", "ad_join": False},
+                  {"id": "ws03", "role": "workstation", "os": "windows-11", "vlan": "lab"}],
+    }
+    diagram = rt.template_to_diagram(original)
+    back = rt.diagram_to_template(json.loads(json.dumps(diagram)), "join")["template"]  # as stored
+    assert back["network"]["firewall_rules"] == rules
+    assert _rendered(back) == _rendered(original)
+    vms = {v["node_id"]: v for v in _rendered(back)["vms"]}
+    assert vms["ws01"]["ad_join"] == "corp.test"
+    assert "ad_join" not in vms["ws02"] and "ad_join_blocked" not in vms["ws02"]  # the opt-out survives
+    assert "ad_join" not in vms["ws03"] and vms["ws03"]["ad_join_blocked"]  # no rule from lab to srv
+
+
+def test_network_keys_ride_on_the_first_zone_only():
+    diagram = rt.template_to_diagram({"name": "x", "nodes": [],
+                                      "network": {"vlans": [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}],
+                                                  "firewall_rules": []}})
+    zones = [c for c in diagram["cells"] if c["nodeType"] in ("subnet", "dmz")]
+    assert zones[0]["nodeData"][rt.TEMPLATE_NETWORK_KEY] == {"firewall_rules": []}
+    assert rt.TEMPLATE_NETWORK_KEY not in zones[1]["nodeData"]
+    plain = rt.diagram_to_template({"cells": [_zone("z", "lab", "10.0.0.0/24", 0, 0)]})["template"]
+    assert list(plain["network"]) == ["vlans"]

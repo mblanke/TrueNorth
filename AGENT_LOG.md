@@ -450,3 +450,21 @@
   The demo class's range was a mock; the owner asked to remove the demo.
 - Next: install rc24, then build soc-training, small-enterprise and medium-enterprise in
   parallel to certify them and start proving their 60 courses.
+
+## 2026-11-30 (Mac) — Windows 11 Administrator and domain members (branch fix/win11-admin-and-domain-join)
+
+- Two provisioning bugs from the office builds:
+  - Windows client clones now log on once as Administrator, with run-once commands. Before
+    this, the built-in Administrator stayed disabled and gave `vix (1,0)`.
+  - Plain Windows members (file servers, workstations) now join the range forest after the DC.
+    New module: `worker/provisioners/vsphere_domain_join.py`.
+- PR opened, not merged. Not run on hardware.
+- Open:
+  - a failed join records the range `ready`, as a failed role already does (build_outcome);
+  - members the range firewall keeps from their DC are not joined (`ad_join_blocked`, a range
+    warning). Large-enterprise and red-team now carry AD rules to their DC zone (owner, 2026-11-30),
+    so no shipped member is blocked. Site templates are not reloaded (#573): paste the new
+    firewall_rules into both templates on TN-MGMT01 by hand;
+  - joined members lose non-AD DNS (no forwarder on the DC);
+  - the on-site Windows 11 checklist is in runbook §7.4.
+- Next: at the office, build medium-enterprise and run the runbook §7.4 checks.

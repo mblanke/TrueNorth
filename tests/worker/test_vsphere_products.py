@@ -575,7 +575,9 @@ def test_render_gives_member_servers_the_domain_to_join():
     vms = topo()
     assert vms["exch"]["ad_join"] == "corp.local"  # the first forest a DC names, even listed after it
     assert vms["mecm"]["ad_join"] == "child.corp.local"  # the node's own
-    assert "ad_join" not in vms["files"] and "ad_join" not in vms["dc01"]
+    assert "ad_join" not in vms["dc01"]
+    # A plain member joins the forest too (vsphere_domain_join.py; site 2026-11-30: it never did).
+    assert vms["files"]["ad_join"] == "corp.local"
     assert vms["dc01"]["ad_domain"] == "corp.local" and vms["dc01"]["ad_forest_root"] is True
     assert topo(ad_domain="range.test")["exch"]["ad_join"] == "range.test"  # the template's wins
 

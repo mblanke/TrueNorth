@@ -498,6 +498,10 @@ _TYPE_ROLE: dict[str, str] = {
 
 _NODE_FIELDS = frozenset({"id", "name", "role", "os", "vlan", "ip", "specs", "services", "count"})
 _VLAN_FIELDS = frozenset({"id", "name", "cidr"})
+# The template's `network` keys besides `vlans` (`firewall_rules`, ...): the worker reads them
+# (pfsense_config, vyos_config, render.py's domain-join firewall check) and the designer has
+# no field for them, so they ride on the first zone cell as `nodeData.template_network`.
+TEMPLATE_NETWORK_KEY = "template_network"
 
 _GRID_COLS = 4
 _CELL_W, _CELL_H = 150, 95
@@ -564,6 +568,9 @@ def template_to_diagram(doc: dict) -> dict:
         extra = {k: v for k, v in meta.items() if k not in _VLAN_FIELDS}
         if extra:
             cell["nodeData"]["template_extra"] = extra
+        net_extra = {k: v for k, v in network.items() if k != "vlans"}
+        if not zone_cells and net_extra:
+            cell["nodeData"][TEMPLATE_NETWORK_KEY] = net_extra
         zone_cells.append(cell)
         slot[zname] = (y, 0)
         y += 50 + rows * _CELL_H + 40
@@ -889,7 +896,11 @@ def diagram_to_template(diagram: dict, name: str = "Range Design", *, range_id: 
 
     role_errors, role_warnings = windows_roles.check_nodes(nodes)
     warnings.extend(role_warnings)
-    template: dict = {"name": name, "version": "1.0", "network": {"vlans": vlans}, "nodes": nodes}
+    # The template's other `network` keys (firewall_rules, ...), from the first zone carrying them.
+    net_extra = next((z["nodeData"][TEMPLATE_NETWORK_KEY] for z, _ in zones
+                      if isinstance(z["nodeData"].get(TEMPLATE_NETWORK_KEY), dict)), {})
+    network_out = {**{k: v for k, v in net_extra.items() if k != "vlans"}, "vlans": vlans}
+    template: dict = {"name": name, "version": "1.0", "network": network_out, "nodes": nodes}
     if (greyspace := _greyspace_from_cells(cells, warnings)) is not None:
         template["greyspace"] = greyspace
     template["source"] = {"tool": "range-designer", **({"range_id": range_id} if range_id else {})}

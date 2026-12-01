@@ -278,6 +278,10 @@ function fullNodesToDiagram(doc: Record<string, any>, nodes: Record<string, any>
     );
     const extra = Object.fromEntries(Object.entries(meta).filter(([k]) => !VLAN_FIELDS.has(k)));
     if (Object.keys(extra).length) cell['nodeData']['template_extra'] = extra;
+    // network: keys besides vlans (firewall_rules, ...) ride on the first zone; the server's
+    // diagram_to_template puts them back (range_topology.TEMPLATE_NETWORK_KEY).
+    const netExtra = Object.fromEntries(Object.entries(network).filter(([k]) => k !== 'vlans'));
+    if (!zoneCells.length && Object.keys(netExtra).length) cell['nodeData']['template_network'] = netExtra;
     zoneCells.push(cell);
     slot.set(zname, { top: y, idx: 0 });
     zoneVid.set(zname, vid);
