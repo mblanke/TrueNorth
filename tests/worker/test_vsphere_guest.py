@@ -240,6 +240,13 @@ class TestWindowsClientAdministrator:
                    for c in commands)
         assert commands[-1] == "shutdown /l"  # the autologon session is logged off last
         assert all(self.PW not in c for c in commands)  # never a password on a command line
+        # Answers ping from inside the range even if the build's Administrator login later fails
+        # (vsphere_icmp_echo then replaces it by this display name): echo request in, nothing else.
+        from worker.provisioners import vsphere_icmp_echo as icmp_echo
+
+        rules = [c for c in commands if c.startswith("netsh")]
+        assert rules == [f'netsh advfirewall firewall add rule name="{icmp_echo.DISPLAY_NAME}" dir=in action=allow '
+                         "protocol=icmpv4:8,any profile=domain,private,public"]
 
     @pytest.mark.parametrize(("os_name", "template"), [("windows-server-2022", ""), ("windows-server-2019", ""),
                                                        ("", "srv2022-exchange2019"), ("", "srv2025")])

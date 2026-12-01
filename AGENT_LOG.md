@@ -468,3 +468,17 @@
   - joined members lose non-AD DNS (no forwarder on the DC);
   - the on-site Windows 11 checklist is in runbook §7.4.
 - Next: at the office, build medium-enterprise and run the runbook §7.4 checks.
+
+## 2026-12-01 (Mac) — isolation probes (#618) and Windows ping (#622), both open, not merged
+
+- #618: every shipped template has a trusted `probe: true` node per addressed zone (36 small
+  tn-probe-<zone> VMs; existing hosts only when no course names them). small, medium, greyspace,
+  soc-training and cloud-security can be certified by a re-probe; large-enterprise, red-team
+  and red-vs-blue too since the owner decisions below (pending: up-red-01 and up-ot-01 text
+  contradicts the new DNS and OT rules; see the #618 PR body).
+- #622: range Windows VMs answer ICMPv4 echo (one echo-only inbound rule: build login, client
+  run-once backstop, late-Sysprep reconcile). On top of #609.
+- Gate: only the known Mac env failures. Not run on hardware.
+- Next, on site: rebuild small-enterprise, ping ws-01..03 from the jump host, press "Probe again"
+  and check "as measured from" names tn-probe-mgmt/srv/user. #618 also got the owner's 2026-12-01
+  decisions: DNS to the DC rules, mirror-only exclusion, ot-fw01 upstream NIC, tn-probe naming.

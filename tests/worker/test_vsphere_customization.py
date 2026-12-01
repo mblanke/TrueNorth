@@ -24,6 +24,7 @@ from worker import range_alloc, setup_reconcile
 from worker.provisioners import vsphere_api as mod
 from worker.provisioners import vsphere_customization as cz
 from worker.provisioners import vsphere_guest as guest_mod
+from worker.provisioners import vsphere_icmp_echo as icmp_echo
 
 vc, worker_reserves = _vsp.vc, _vsp.worker_reserves  # the fake vCenter; the worker's reservations (autouse)
 
@@ -194,7 +195,11 @@ class TestBuild:
         assert settled[WIN]["template_login"] == {"status": "rejected", "username": "Administrator",
                                                   "detail": "the golden template's password is refused"}
         assert TEMPLATE_PW in vc.guest_ops.passwords_seen  # tried now, once, after Sysprep
+        # The build could not log in to add the ping rule (vsphere_icmp_echo); the reconcile does.
+        assert settled[WIN]["icmp_echo"]["status"] == "ok"
+        assert any(s[3] == icmp_echo.command().arguments and s[1] == "Administrator" for s in vc.guest_ops.started)
         assert setup_reconcile._merge_ips(stored, settled) == []
+        assert next(v for v in stored["vms"] if v["name"] == WIN)["icmp_echo"]["status"] == "ok"
         assert setup_reconcile._merge_template_logins(stored, settled) == []
         assert not [w for w in stored["warnings"] if cz.NOT_FINISHED_YET in w]
         assert evidence.guest_readiness(stored)[0] == "pass"
@@ -202,6 +207,7 @@ class TestBuild:
         unproven = _run(_prov(vc).reconcile_guest_ips(RANGE_ID, {**stored, "vms": [
             {**_out(result), "customization": rec}]}))
         assert unproven[WIN]["template_login"]["status"] == "inconclusive"
+        assert "icmp_echo" not in unproven[WIN]  # no Administrator, no login, no rule
 
     def test_a_success_from_before_this_power_on_is_not_this_boots(self, vc, monkeypatch):
         """Item 4 of the #264 review: a SUCCEEDED whose endTime predates the power-on is left
