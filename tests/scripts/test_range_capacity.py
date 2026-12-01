@@ -77,4 +77,4 @@ def test_main_json(capsys):
     data = json.loads(capsys.readouterr().out)
     assert data["lab"]["vcpu_available"] == 158
     (row,) = data["ranges"]
-    assert row["range"] == "medium-enterprise" and row["vms"] == 8 and row["fits"] is True
+    assert row["range"] == "medium-enterprise" and row["vms"] == 12 and row["fits"] is True

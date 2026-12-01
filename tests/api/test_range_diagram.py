@@ -82,7 +82,7 @@ def test_a_template_range_gets_a_generated_diagram(client, db_session):
     assert any("Not built yet" in n for n in body["notes"])
     zones, nodes, _ = _split(body["diagram_json"]["cells"])
     assert sorted(z["nodeData"]["label"] for z in zones) == ["corporate", "dmz", "management", "servers"]
-    assert len(nodes) == 8
+    assert len(nodes) == 12  # 8 hosts and 4 isolation probes
     dc = next(n for n in nodes if n["id"] == "dc01")
     assert dc["attrs"]["label"]["text"] == "Domain Controller\nwindows-server-2022\n10.10.200.10"
     assert dc["nodeData"]["runtime"] == {"status": "planned", "built": False}
@@ -202,7 +202,7 @@ def test_a_single_nic_firewall_is_drawn_where_it_is_built():
 def test_large_enterprise_is_drawn_whole():
     diagram, notes = rd.template_picture(_text("large-enterprise"))
     zones, nodes, links = _split(diagram["cells"])
-    assert (len(zones), len(nodes), notes) == (9, 50, [])
+    assert (len(zones), len(nodes), notes) == (9, 56, [])  # 50 hosts, 6 isolation probes
     assert {link["source"]["id"] for link in links} == {"fw01", "ids01"}
     zone_names = {z["id"]: z["nodeData"]["label"] for z in zones}
     (tap,) = [link for link in links if link["source"]["id"] == "ids01"]
@@ -228,7 +228,7 @@ def test_small_enterprise_is_three_networks_behind_one_firewall():
     zone_names = {z["id"]: z["nodeData"]["label"] for z in zones}
     assert {zone_names[link["target"]["id"]]: link["linkData"]["ip"] for link in links
             if link["source"]["id"] == "fw-01"} == {"mgmt": "10.0.1.1", "srv": "10.0.2.1", "user": "10.0.3.1"}
-    assert sorted(n["id"] for n in nodes) == ["dc-01", "fw-01", "jump-box", "ws-01", "ws-02", "ws-03"]
+    assert sorted(n["id"] for n in nodes) == ["dc-01", "fw-01", "jump-box", "probe-mgmt", "probe-srv", "probe-user", "ws-01", "ws-02", "ws-03"]
 
 
 @pytest.mark.parametrize("path", FULL_RANGES, ids=lambda p: p.parent.name)

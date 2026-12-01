@@ -402,9 +402,11 @@ nodes:
   # isolation probes usually run out of time; isolation is certified by a staff re-probe
   # after the build (the range's Certification card, "Probe again"), which counts only when
   # every zone is measured from a `probe: true` node whose accounts are all staff-only.
-  # Students attack every target zone and operate attacker_infra and pivot_network, so
-  # no existing host is trusted: each zone gets its own probe.
-  # Each probe-<zone> VM is minimal: one staff login, no services, no tags (no scenario
+  # An existing host serves only if it is single-homed, its accounts are all staff-only
+  # and no course step names it (a course may hand Students its admin login);
+  # Students attack every target zone and operate attacker_infra and pivot_network,
+  # so every zone gets its own probe;
+  # each probe-<zone> VM is minimal: one staff login, no services, no tags (no scenario
   # targets it), an address nothing else uses.
   - id: probe-target_corp
     name: Isolation Probe (target_corp)
@@ -459,8 +461,7 @@ resource_totals:
 
 # Accounts TrueNorth sets at deploy (ADR 0012 §12); every machine not listed keeps its
 # implicit staff login (the built-in Administrator, the Linux build user). Declared here:
-# the isolation probes' login, staff only even in a lab session's range, so a re-probe
-# from them may certify isolation.
+# the isolation probes' login, staff only, so a re-probe from them may certify isolation.
 accounts:
   - { machine: probe-target_corp, username: ubuntu, generate: true, role: admin, student_visible: false }
   - { machine: probe-target_dmz, username: ubuntu, generate: true, role: admin, student_visible: false }

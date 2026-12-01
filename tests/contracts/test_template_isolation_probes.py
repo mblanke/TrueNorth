@@ -11,13 +11,24 @@ staff-only (worker/range_isolation.py ``trusted_probe``, app/range_certification
 No shipped template marked any node ``probe: true``, so none could ever be certified.
 
 These tests run the worker's own choice (``probe_candidates``, ``logins``, ``trusted_probe``)
-on each rendered template, with the accounts the API would create for it, both for a class
-range and for a lab session's range (whose implicit logins are the Student's).
+on each rendered template, with the accounts the API would create for a range built from it
+(range_credentials/service.py ``declared``). A lab session never builds from these
+templates: it gets its own template, with no ``probe`` flags, from its lab profile.
+
+``trusted_probe`` sees only the range's account rows, so a probe must also be a host no
+Student administers by another route: no course step names it (a course may say "log on
+to dc01 with the administrator account your instructor assigned"). An existing host that
+qualifies serves; every other zone has a ``probe-<zone>`` VM.
+
+What a trusted probe does not settle (stated in the PR, not tested here): a zone graded
+``isolated`` also needs its permitted exception reachable through the edge and, when the
+range has a DNS server, DNS to it allowed by the template's firewall rules.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import re
 import sys
 from pathlib import Path
 
@@ -68,12 +79,18 @@ def _output(built: dict) -> dict:
     return {"vms": vms, "networks": built["network_definitions"]}
 
 
-def _accounts(template: dict, *, lab: bool) -> dict[str, list[ri.ProbeAccount]]:
-    """Node id -> the accounts the API creates for a range of ``template``
+@pytest.fixture(autouse=True)
+def _build_user(monkeypatch):
+    """The Linux build user the templates' probe logins are written for (``ubuntu``)."""
+    monkeypatch.delenv(account_rules.LINUX_USER_ENV, raising=False)
+
+
+def _accounts(template: dict) -> dict[str, list[ri.ProbeAccount]]:
+    """Node id -> the accounts the API creates for a class range of ``template``
     (range_credentials/service.declared), as the worker loads them."""
     specs, errors = account_rules.parse(template, tenant_id=None)
     assert errors == []
-    rows = specs + account_rules.implicit_staff_logins(template, specs, student_visible=lab)
+    rows = specs + account_rules.implicit_staff_logins(template, specs)
     out: dict[str, list[ri.ProbeAccount]] = {}
     for a in rows:
         out.setdefault(a.machine, []).append(
@@ -82,22 +99,43 @@ def _accounts(template: dict, *, lab: bool) -> dict[str, list[ri.ProbeAccount]]:
     return out
 
 
-def _nodes(template: dict) -> dict[str, dict]:
-    return {str(n["id"]): n for n in template.get("nodes") or []}
+def _course_steps() -> dict[str, list[tuple[str, list[str], str]]]:
+    """Template id -> (course file, hosts, action) of every course ``lab_range`` step."""
+    out: dict[str, list[tuple[str, list[str], str]]] = {}
+
+    def walk(node, name: str) -> None:
+        if isinstance(node, dict):
+            lab = node.get("lab_range")
+            if isinstance(lab, dict):
+                for step in lab.get("steps") or []:
+                    hosts = [str(h) for h in step.get("hosts") or []]
+                    out.setdefault(str(lab.get("template")), []).append((name, hosts, str(step.get("action") or "")))
+            for value in node.values():
+                walk(value, name)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value, name)
+
+    for course in sorted((ROOT / "content/courses").glob("*.yaml")):
+        walk(yaml.safe_load(course.read_text(encoding="utf-8")), course.name)
+    return out
+
+
+COURSE_STEPS = _course_steps()
 
 
 def test_there_are_templates_to_check():
     assert len(TEMPLATES) >= 8
+    assert set(COURSE_STEPS) >= {p.parent.name for p in TEMPLATES}  # the course check below sees steps
 
 
-@pytest.mark.parametrize("lab", [False, True], ids=["class", "lab_session"])
 @pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)
-def test_every_zone_is_probed_first_from_a_trusted_node(path, lab):
+def test_every_zone_is_probed_first_from_a_trusted_node(path):
     """The worker picks a ``probe: true`` node first in every zone, logs in to it with a
     staff-only account, and a re-probe from it may raise the verdict."""
     template = _load(path)
     output = _output(_built(template))
-    accounts = _accounts(template, lab=lab)
+    accounts = _accounts(template)
     flagged = ri.flagged_probes(template)
     keys = {k for z in ri.zones(output) for k in (z["key"], z["zone"])}
     problems, span_only = [], []
@@ -126,7 +164,7 @@ def test_probe_nodes_are_single_homed_servers(path):
     """A ``probe: true`` node is single-homed (a multi-homed probe cannot measure what its
     route sends out of another NIC), Linux or Windows Server (a Windows client edition is a
     noise agent with a second NIC, and a Student's desk), and declares the login the probe
-    uses as staff-only, so a lab session's range does not hand it to its Student."""
+    uses (the built-in Administrator, the ``ubuntu`` build user) as staff-only."""
     template = _load(path)
     built = {v["node_id"]: v for v in _built(template)["vm_definitions"]}
     specs, _ = account_rules.parse(template, tenant_id=None)
@@ -139,10 +177,26 @@ def test_probe_nodes_are_single_homed_servers(path):
         assert not account_rules.is_securityonion(str(vm.get("os") or "")), node_id
         if family == "windows":
             assert "server" in str(vm["os"]).lower(), f"{node_id}: a Windows client edition"
-        login = "administrator" if family == "windows" else account_rules.linux_build_user().casefold()
+        login = "administrator" if family == "windows" else "ubuntu"
         spec = declared.get((node_id, login))
         assert spec is not None and spec.student_visible is False, f"{node_id}: {login} not declared staff-only"
         assert all(not a.student_visible for a in specs if a.machine == node_id), node_id
+
+
+@pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)
+def test_no_course_step_names_a_probe_node(path):
+    """A course step that names a host may hand Students its admin login ("log on to dc01 with
+    the administrator account your instructor assigned"), which the range's account rows do
+    not show: such a host could report whatever a Student wants, so it is never a probe."""
+    template = _load(path)
+    flagged = ri.flagged_probes(template)
+    hits = sorted(
+        f"{node_id} in {course}"
+        for course, hosts, action in COURSE_STEPS.get(template["id"], [])
+        for node_id in flagged
+        if node_id in hosts or re.search(rf"(?<![\w-]){re.escape(node_id)}(?![\w-])", action)
+    )
+    assert hits == []
 
 
 @pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)

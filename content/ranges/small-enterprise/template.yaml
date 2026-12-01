@@ -5,13 +5,13 @@ version: "1.0"
 description: |
   A small enterprise: a jump host on management, one domain controller on the server
   network and three Windows workstations on the user network, routed by one pfSense
-  firewall that is also the range's edge, plus two small staff-only isolation probe VMs.
-  The default range for ransomware-lite,
+  firewall that is also the range's edge, plus one small staff-only isolation probe VM
+  per network. The default range for ransomware-lite,
   apt-breach, insider-threat and supply-chain, which find its hosts by tag (user, srv,
   mgmt), by hostname (dc-01, ws-01, ws-02) and by address (dc-01 at 10.0.2.10).
 author: TrueNorth Range
 difficulty: beginner
-vm_count: 8  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
+vm_count: 9  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
 
 # Addresses match the standalone runner's mock range (scenario-engine/runner/run.py) and
 # the scenarios written against it; tests/contracts/test_small_enterprise_scenarios.py
@@ -78,8 +78,6 @@ nodes:
     tags: [srv]
     specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
     services: [active_directory, dns]
-    # srv's isolation probe: single-homed, staff-only accounts (see "Isolation probes" below).
-    probe: true
 
   # Tags: `user` is the host_tag / src_tag the scenarios aim at; `users` is ransomware-lite's
   # phishing target_group.
@@ -127,19 +125,30 @@ nodes:
         ip: "10.0.3.1"
 
   # Isolation probes (range certification S4, ADR 0013 §4). A build must finish in about
-  # 50 minutes and its AD roles take about 31, so its own isolation probes usually run out
-  # of time; isolation is certified by a staff re-probe after the build (the range's
-  # Certification card, "Probe again"), which counts only when every zone is measured from
-  # a `probe: true` node whose accounts are all staff-only. srv uses dc-01; mgmt's only
-  # Linux host is the jump host (a Student login) and user holds only Windows 11
-  # workstations, so each gets this minimal VM: one staff login, no services, no tags (no
-  # scenario targets it), an address nothing else uses.
+  # 50 minutes and a range with AD roles spends about 31 of them there, so the build's own
+  # isolation probes usually run out of time; isolation is certified by a staff re-probe
+  # after the build (the range's Certification card, "Probe again"), which counts only when
+  # every zone is measured from a `probe: true` node whose accounts are all staff-only.
+  # An existing host serves only if it is single-homed, its accounts are all staff-only
+  # and no course step names it (a course may hand Students its admin login);
+  # no host here qualifies, so every zone gets its own probe;
+  # each probe-<zone> VM is minimal: one staff login, no services, no tags (no scenario
+  # targets it), an address nothing else uses.
   - id: probe-mgmt
     name: Isolation Probe (mgmt)
     role: probe
     os: ubuntu-2404
     vlan: mgmt
     ip: "10.0.1.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: probe-srv
+    name: Isolation Probe (srv)
+    role: probe
+    os: ubuntu-2404
+    vlan: srv
+    ip: "10.0.2.240"
     probe: true
     specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
 
@@ -169,6 +178,7 @@ accounts:
   - { machine: jump-box, username: ubuntu, generate: true, role: admin, student_visible: false }
   - { machine: jump-box, username: analyst, generate: true, role: user, student_visible: true,
       notes: "The way in: SSH on the jump host" }
-  # The isolation probes' only login (staff only: a re-probe from them may certify isolation).
+  # The isolation probes' login (staff only: a re-probe from them may certify isolation).
   - { machine: probe-mgmt, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: probe-srv, username: ubuntu, generate: true, role: admin, student_visible: false }
   - { machine: probe-user, username: ubuntu, generate: true, role: admin, student_visible: false }

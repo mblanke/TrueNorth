@@ -513,21 +513,27 @@ Use soc-training, or a small PO range. Check:
       `budget_exhausted` on every zone. Once the range is `ready` (and its AD and product
       setups have ended), press *Probe again* on its Certification card
       (`POST /ranges/{id}/certification/isolation-check`). It raises the verdict only when
-      every zone was measured from a `probe: true` node: every shipped template now marks
-      one per zone, either an existing single-homed host whose accounts are all staff-only
-      (a DC, a log or NTP server, a Linux server) or a `probe-<zone>` VM (ubuntu-2404,
-      1 vCPU, 1 GB, no services, no tags, one staff-only `ubuntu` login) where the zone's
-      hosts are Students' (jump hosts, workstations, SOC tools, red and blue team
-      machines) or deliberate targets. The card's *as measured from* line names each probe
-      VM: check it is that node. VMs added per template: small-enterprise 2,
-      medium-enterprise 2, greyspace-internet 2, soc-training 2, cloud-security 3,
-      red-team 5, red-vs-blue 5, large-enterprise 0; the VLAN count does not change.
+      every zone was measured from a `probe: true` node. Every shipped template marks one per
+      addressed zone: an existing host only if it is single-homed, all its accounts are
+      staff-only and no course step names it (a course may hand Students its admin login;
+      `tests/contracts/test_template_isolation_probes.py`), else a `probe-<zone>` VM
+      (ubuntu-2404, 1 vCPU, 1 GB, no services, no tags, one staff-only `ubuntu` login, the
+      zone's `.240`). The card's *as measured from* line names each probe VM: check it is
+      that node. VMs added per template: small-enterprise 3, medium-enterprise 4,
+      greyspace-internet 3, soc-training 4, cloud-security 5, large-enterprise 6, red-team 5,
+      red-vs-blue 6; the VLAN count does not change.
       Known gaps, owner decisions: the port-mirror network of large-enterprise and
       red-vs-blue (`network_monitoring`) holds no address, so it reports *No probe VM* and
       those ranges stay *incomplete*; a zone with no route to the edge (large-enterprise
       `ot_scada`, behind its own single-NIC firewall) cannot reach the permitted exception;
       and a zone whose firewall rules do not pass DNS to the range's DC cannot prove the
-      external-name check (`dns_external` stays *inconclusive* there)
+      external-name check (`dns_external` stays *inconclusive* there): large-enterprise
+      dmz, server_vlan, management, ad_forest_b, cloud_hybrid; red-team target_dmz,
+      target_db, attacker_infra; red-vs-blue dmz, red_team. So today large-enterprise,
+      red-team and red-vs-blue cannot reach *Isolated* even from trusted probes. In a zone
+      where Students have root (red-team attacker_infra and pivot_network, red-vs-blue
+      red_team) a Student can also answer as the gateway on the wire and blackhole the
+      rest: a trusted probe proves its guest was not tampered with, not its LAN
 - [ ] the pfSense LAN interface is the `.1` of each range subnet
 - [ ] Security Onion is set up (`securityonion.status` `ok`, see **7.2**) and sees traffic
       on the monitoring port group (promiscuous mode is enabled only there)
@@ -954,12 +960,12 @@ use about 34 of the vCPUs below. Recompute after any template change with
 
 | Range | vCPU | RAM | Fits at 4 vCPU/core (96 vCPU, ~62 after mgmt VMs; discovery's conservative figure) | Fits at 4 vCPU/thread (192 vCPU, 158 after mgmt VMs; the provisioner default `VSPHERE_MAX_VCPU_PER_THREAD=4`) |
 |---|---:|---:|---|---|
-| medium-enterprise | 22 | 46 GB | 2 | 7 |
-| cloud-security | 55 | 129 GB | 1 | 2 |
-| soc-training | 71 | 159 GB | 0 | 2 |
+| medium-enterprise | 24 | 48 GB | 2 | 6 |
+| cloud-security | 57 | 131 GB | 1 | 2 |
+| soc-training | 73 | 161 GB | 0 | 2 |
 | red-team | 72 | 154 GB | 0 | 2 |
-| red-vs-blue | 87 | 167 GB | 0 | 1 |
-| large-enterprise | 142 | 375 GB | 0 | 1 (disk: 7.2 TB provisioned; only fits thin) |
+| red-vs-blue | 88 | 168 GB | 0 | 1 |
+| large-enterprise | 148 | 381 GB | 0 | 1 (disk: 7.4 TB provisioned; only fits thin) |
 
 Counts are per range type on an otherwise empty lab; mixed ranges share the same 158 vCPU
 (for example one red-team + one cloud-security = 127). The provisioner
