@@ -530,6 +530,6 @@
   deployment from the periodic range-operation pass (not inside `reconcile`: lock order).
 - Tests: `tests/api/test_range_build_tickets.py`, `..._postgres.py` (ran against a scratch
   Postgres 16 container), `tests/worker/test_build_outcome_blocking_610.py`.
-- Not run on hardware. Open for the owner: Student lab builds with a failed role now fail and are
-  torn down by lab_sessions (no ticket); "the range" across a rebuild = same name and template.
+- Not run on hardware. Owner decided labs: a failed Student lab is torn down AND gets a ticket (keyed on
+  the session). Open: "the range" across a rebuild = same name and template; warn-mode template password.
 - Next: owner review of the PR; merge only on the owner's word.
