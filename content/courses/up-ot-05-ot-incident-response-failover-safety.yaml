@@ -40,7 +40,8 @@ modules:
     Lab: On the large-enterprise range, test which telemetry the monitoring VLAN holds for the
     isolated OT cell and judge its coverage against an availability-first triage need. Evidence: the
     result of the siem01 and syslog01 checks for OT segment sources, each recorded with the reason the
-    isolated cell returns none; the confirmation from ids01 that OT zone traffic reaches its monitoring
+    isolated cell returns none (ot-fw01 default-denies OT traffic, and its one NATed way out carries only
+    TrueNorth's software depot traffic, which is platform plumbing); the confirmation from ids01 that OT zone traffic reaches its monitoring
     port; a covered or not covered verdict for hmi01, hmi02 and plc01. Pass: both host-log checks
     recorded with their result and the isolation reason; the ids01 mirror feed
     recorded as active or not; each of hmi01, hmi02 and plc01 marked covered or not covered with a
@@ -52,13 +53,13 @@ modules:
       action: Log on to jump01, open the monitoring dashboards and note the start time in the lab record.
     - hosts: [siem01]
       action: On siem01, search its indexes for log sources from the OT segment and record the result with
-        the reason the isolated cell gives none.
+        the reason the isolated cell gives none (the ot-fw01 rule that stops it).
     - hosts: [ids01]
       action: On ids01, confirm the mirror feed that copies OT zone traffic to the sensor and record whether
         the feed is active.
     - hosts: [syslog01]
       action: On syslog01, check its feeds for any OT host sending syslog and record the result with the
-        reason nothing routes from the isolated cell.
+        reason none arrives, the ot-fw01 rule that denies OT traffic toward the monitoring VLAN.
     - hosts: [jump01]
       action: Mark hmi01, hmi02 and plc01 covered or not covered with one sentence of reason each, and name
         the largest gap that would slow triage.

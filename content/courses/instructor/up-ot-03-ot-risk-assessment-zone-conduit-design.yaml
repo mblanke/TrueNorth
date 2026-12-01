@@ -67,8 +67,8 @@ answer_key_notes:
     Q2 C: the mirror copies traffic to the sensor without opening a route into the segment; A needs
     agents on hosts that cannot take them, B loses fidelity and freshness, and D is not part of this
     design. Q3 D: any path into the segment is a conduit, whatever medium carries it; A complains about
-    cost, B about training and C about paperwork. Q4 B: timeouts plus no outward rule support
-    isolation, and the open question is the transfer paths; A gives up on the segment, C over-reads
+    cost, B about training and C about paperwork. Q4 B: timeouts plus no outward rule beyond the
+    platform's depot link support isolation, and the open question is the transfer paths; A gives up on the segment, C over-reads
     the timeouts, and D invents a contradiction that the evidence does not show. Q5 C: extending the
     mirror adds visibility with no new route; A and B both open routes, and D adds an unmanaged path.
 - module: 5
@@ -108,8 +108,12 @@ lab_setup:
     shows the legacy hosts' patch state with historian01 stale, and that ot-fw01 rules are viewable.
 - module: 4
   setup: Revert the baseline. Confirm jump01 cannot reach the OT VLAN (the timeouts are the expected,
-    correct result), that no network route reaches the OT VLAN so vendor updates arrive by manual
-    transfer only, and that the monitoring-mirror rule delivers copies to ids01.
+    correct result), since nothing routes into it. ot-fw01 default-denies OT traffic; its only way out is a
+    NATed link on corporate_lan carrying TrueNorth's software depot traffic (platform plumbing that
+    builds the range, not a business flow and not a vendor-update path), and OT hosts resolve names only
+    through ot-fw01. Students who list the depot rule should mark it platform plumbing, outside the
+    assessment; vendor updates still arrive by manual transfer only. Confirm the monitoring-mirror rule
+    delivers copies to ids01.
 - module: 5
   setup: Revert the baseline. Confirm siem01 holds the queries and alerts for OT VLAN events, the
     DMZ-to-server database port and historian activity. Hand each Student the findings they recorded in

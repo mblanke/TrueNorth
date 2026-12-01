@@ -114,7 +114,7 @@ lab_setup:
     through jump01). Export the current rule set on ot-fw01 before the lab and keep the instructor copy, so
     Student rule lists can be marked against it. Warn Students who go looking that fw01 has no interface on the
     OT VLAN, so it yields no OT-zone rules. ot-fw01 holds the OT gateway and a NATed uplink on corporate_lan
-    (10.50.101.254): out of OT it passes only DNS to itself and the TrueNorth software depot, then ot-isolation
+    (10.50.101.254); out of OT it passes only DNS to itself and the TrueNorth software depot, then ot-isolation
     denies OT to corporate_lan, and nothing routes in. Mark the depot rule as TrueNorth plumbing, not a
     policy flow; the finding is that ot-fw01, not fw01, enforces the boundary.
 - module: 5
