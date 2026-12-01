@@ -850,6 +850,39 @@ def test_the_noise_channel_exclusion_is_stated_with_the_verdict():
     assert "not probed: noise_mgmt" in rec["summary"]
 
 
+def _with_mirror(nics: list[dict]) -> dict:
+    out = _output()
+    out["networks"].append({"name": "network_monitoring", "portgroup": "pg-mon", "cidr": "10.70.0.0/24",
+                            "gateway": "10.70.0.1"})
+    for vm, nic in zip(out["vms"], nics, strict=False):
+        vm["nics"] = [*vm["nics"], {"network": "pg-mon", **nic}]
+    return out
+
+
+def test_a_mirror_only_network_is_not_a_zone_and_says_so():
+    """Owner decision 2026-12-01: a port-mirror destination (every NIC on it a sensor's
+    capture NIC, none addressed) is excluded like the RSPAN networks, and the verdict says so."""
+    out = _with_mirror([{"ip": "", "monitor": True}, {"ip": "", "monitor": True}])
+    assert [z["zone"] for z in range_isolation.zones(out)] == ["lan", "dmz"]
+    rec = _run(FakeGuest(), out)
+    assert [z["zone"] for z in rec["zones"]] == ["lan", "dmz"] and rec["verdict"] == "isolated"
+    assert rec["excluded"][0].startswith("network_monitoring (port-mirror destination")
+    assert "not probed: network_monitoring" in rec["summary"]
+
+
+@pytest.mark.parametrize("nics", [
+    [{"ip": "", "monitor": True}, {"ip": "10.70.0.20"}],  # a sensor with an address on it (soc-training)
+    [{"ip": "", "monitor": True}, {"ip": ""}],  # a NIC with no address that is not a capture NIC
+    [{"ip": ""}],  # no address recorded, no monitor flag (an output from before it was recorded)
+    [{"ip": "10.70.0.5", "monitor": True}],  # a capture NIC that holds an address
+    [],  # nothing on it: not positive evidence either
+])
+def test_only_positive_evidence_excludes_a_network(nics):
+    out = _with_mirror(nics)
+    assert "network_monitoring" in [z["zone"] for z in range_isolation.zones(out)]
+    assert not any(e.startswith("network_monitoring") for e in range_isolation.excluded(out))
+
+
 class _NoDb:
     def __enter__(self):
         return self

@@ -3957,3 +3957,22 @@ class TestLiveVlanRecheckVss:
         assert _run(_prov(vc).destroy(RANGE_ID, {"vms": [], "networks": nets})).status == "ok"
         assert _vss_names(vc.hosts[1]) == {f"tn-{R8}-v150": 999}
         assert _vss_names(vc.hosts[2]) == {}
+
+
+class TestMonitorNicsAreRecorded:
+    """range_isolation.mirror_only needs positive evidence that a network is a port-mirror
+    destination: the build records a sensor's capture NIC as ``monitor`` (owner decision
+    2026-12-01), and no other NIC."""
+
+    def test_a_capture_nic_is_recorded_as_monitor(self, vc):
+        sensor = {"id": "sensor", "role": "network_monitor", "os": "ubuntu-2404", "vlan": "victim_network",
+                  "ip": "10.60.201.30",
+                  "interfaces": [{"vlan": "victim_network", "ip": "10.60.201.30"},
+                                 {"vlan": "network_monitoring", "monitor": True}]}
+        tpl = {**TEMPLATE, "nodes": [*TEMPLATE["nodes"][:3], sensor]}
+        result = _run(_prov(vc).provision(RANGE_ID, _rendered(tpl), {}))
+        assert result.status == "ok", result.errors
+        nics = _vm_out(result, "sensor")["nics"]
+        assert [n.get("monitor", False) for n in nics] == [False, True]
+        assert nics[1]["ip"] == ""
+        assert all("monitor" not in n for v in result.vms if v["node_id"] != "sensor" for n in v["nics"])

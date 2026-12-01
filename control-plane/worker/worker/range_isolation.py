@@ -22,6 +22,10 @@ only); it never changes the range's state. A re-probe can lower the certificatio
 but raise it only when every zone was measured from a ``probe: true`` VM with a staff-only
 account (app/range_certification/evidence.py).
 
+Not zones (``excluded``, stated with the verdict): RSPAN transport networks, the noise
+control channel, and a port-mirror destination where every NIC is a sensor's capture NIC
+holding no address (``mirror_only``; owner decision 2026-12-01).
+
 Per zone:
 
 * **probe VM**: a VM with a NIC on the zone, VMware Tools running and an account the range
@@ -246,18 +250,44 @@ def _ip(text) -> str:
         return ""
 
 
+def _net_key(net: dict) -> str:
+    return str(net.get("portgroup") or net.get("port_group") or net.get("name") or "")
+
+
+def mirror_only(output: dict, net: dict) -> bool:
+    """A port-mirror destination and nothing else (owner decision 2026-12-01): at least one
+    NIC is on it, every one is a sensor's capture NIC (``monitor``, recorded by the build)
+    and none holds an address. Nothing can be routed into or probed from such a network,
+    and its sensors' other NICs are probed in their own zones. Positive evidence only: a
+    network whose VMs merely got no address (or an output from before ``monitor`` was
+    recorded) stays a zone, so it can never raise a verdict by accident."""
+    keys = {_net_key(net), str(net.get("name") or "")} - {""}
+    nics = [n for v in _vms(output) for n in v.get("nics") or [] if isinstance(n, dict) and n.get("network") in keys]
+    return bool(nics) and all(n.get("monitor") is True and not _ip(n.get("ip")) for n in nics)
+
+
 def excluded(output: dict) -> list[str]:
     """Range networks deliberately not probed, each with why (stated with the verdict)."""
-    return [f"{n.get('name')} (out-of-band background-noise control channel, not a range security zone)"
-            for n in output.get("networks") or [] if isinstance(n, dict) and n.get("name") in NOT_ZONES]
+    out = []
+    for n in output.get("networks") or []:
+        if not isinstance(n, dict) or n.get("rspan"):
+            continue
+        if n.get("name") in NOT_ZONES:
+            out.append(f"{n.get('name')} (out-of-band background-noise control channel, not a range security zone)")
+        elif mirror_only(output, n):
+            out.append(f"{n.get('name')} (port-mirror destination: only sensors' capture NICs, no address, nothing "
+                       "routed; not a range security zone)")
+    return out
 
 
 def zones(output: dict) -> list[dict]:
     """Every range network of a build: ``{"zone", "key", "cidr", "gateway"}``. ``key`` is
-    the name VM NICs carry for it (vSphere: the port group)."""
+    the name VM NICs carry for it (vSphere: the port group). Not zones: RSPAN transport
+    networks, the noise control channel, and mirror-only networks (``mirror_only``)."""
     out = []
     for net in output.get("networks") or []:
-        if not isinstance(net, dict) or net.get("rspan") or net.get("name") in NOT_ZONES:
+        if (not isinstance(net, dict) or net.get("rspan") or net.get("name") in NOT_ZONES
+                or mirror_only(output, net)):
             continue
         name = str(net.get("name") or "")
         key = str(net.get("portgroup") or net.get("port_group") or name)

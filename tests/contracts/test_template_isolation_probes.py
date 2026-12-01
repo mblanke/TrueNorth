@@ -48,12 +48,10 @@ from worker.render import render_topology  # noqa: E402
 TEMPLATES = sorted((ROOT / "content/ranges").glob("*/template.yaml"))
 RANGE_ID = "abcdef12-3456-7890-abcd-ef1234567890"
 PROBE_SPECS = {"cores": 1, "memory_mb": 1024, "disk_gb": 32}  # disk: the ubuntu-2404 golden's (never shrunk)
-# Port-mirror destinations where every NIC is a sensor's monitor NIC with no address: no VM
-# can probe from them (no address, no gateway, no peer to self-test against), so the
-# worker reports them ``no_probe`` and such a range stays ``incomplete``. Known gap, an
-# owner decision (exclude them from the zones, as the RSPAN networks are, or not); this
-# list may only shrink.
-SPAN_ONLY = {"large-enterprise": ["network_monitoring"], "red-vs-blue": ["network_monitoring"]}
+# Port-mirror destinations where every NIC is a sensor's monitor NIC with no address: not
+# security zones (owner decision 2026-12-01, range_isolation.mirror_only), stated with the
+# verdict. soc-training's network_monitoring holds addressed sensors, so it stays a zone.
+MIRROR_ONLY = {"large-enterprise": ["network_monitoring"], "red-vs-blue": ["network_monitoring"]}
 
 
 def _load(path: Path) -> dict:
@@ -72,7 +70,10 @@ def _output(built: dict) -> dict:
             "name": v["name"],
             "node_id": v["node_id"],
             "family": os_family(v),
-            "nics": [{"network": n["network"], "ip": n.get("ip")} for n in v["nics"]],
+            "nics": [
+                {"network": n["network"], "ip": n.get("ip"), **({"monitor": True} if n.get("monitor") else {})}
+                for n in v["nics"]
+            ],
         }
         for i, v in enumerate(built["vm_definitions"])
     ]
@@ -138,11 +139,8 @@ def test_every_zone_is_probed_first_from_a_trusted_node(path):
     accounts = _accounts(template)
     flagged = ri.flagged_probes(template)
     keys = {k for z in ri.zones(output) for k in (z["key"], z["zone"])}
-    problems, span_only = [], []
+    problems = []
     for z in ri.zones(output):
-        if not any(n.get("ip") for v in output["vms"] for n in ri._on(v, z)):
-            span_only.append(z["zone"])
-            continue
         candidates = ri.probe_candidates(output, z, flagged, RANGE_ID, keys)
         first = candidates[0] if candidates else None
         if first is None or ri.node_of(first, RANGE_ID) not in flagged:
@@ -156,7 +154,8 @@ def test_every_zone_is_probed_first_from_a_trusted_node(path):
         if not ri.trusted_probe(first, accounts, RANGE_ID, True, cls):
             problems.append(f"{z['zone']}: {first['name']} is not trusted (login {cls}, or a Student-visible account)")
     assert problems == []
-    assert span_only == SPAN_ONLY.get(path.parent.name, [])
+    excluded = sorted(e.split(" ")[0] for e in ri.excluded(output))
+    assert excluded == MIRROR_ONLY.get(path.parent.name, [])
 
 
 @pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.parent.name)
