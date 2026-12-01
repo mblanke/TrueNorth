@@ -21,9 +21,13 @@ verifies its Administrator (vsphere_api ``_verify_accounts``): after its roles, 
 join (vsphere_domain_join) and its products, so nothing later resets it. Servers have no
 autologon, so a Sysprep run-once could not reach them. A VM whose Administrator login is not
 verified (Sysprep still running when the build's budget ended, or no declared password)
-does not get it; ``vms[].icmp_echo`` is then absent. The rule is replaced by name, so a run
-twice is harmless. The outcome is ``vms[].icmp_echo`` = {status: ok | failed | timeout,
-detail}; anything but ok is a range warning, never a range error.
+does not get it here; the reconcile task adds it once a late Sysprep has finished, after one
+wait for the login (``reconcile_guest_ips``). A client edition also gets the same rule from
+its Sysprep run-once (vsphere_infra ``WINDOWS_CLIENT_RUN_ONCE``, ``netsh``, named by
+``DISPLAY_NAME``), so a workstation answers ping even when the later login fails. Rules are
+replaced by name and by display name, so there is one, and a run twice is harmless. The
+outcome is ``vms[].icmp_echo`` = {status: ok | failed | timeout, detail}; anything but ok is
+a range warning, never a range error.
 """
 
 from __future__ import annotations
@@ -32,14 +36,16 @@ from . import vsphere_guest as guest
 from . import vsphere_roles
 
 RULE_NAME = "TrueNorth-Range-ICMPv4-Echo-In"
-TIMEOUT = 120.0  # seconds: one PowerShell command
+DISPLAY_NAME = "TrueNorth range: ICMPv4 echo request (in)"  # also the client run-once's netsh rule name
+TIMEOUT = 120.0  # seconds: one PowerShell command (the build)
+RECONCILE_TIMEOUT = 60.0  # seconds: login wait and command together (a reconcile run stays bounded)
 
 SCRIPT = f"""$ErrorActionPreference = 'Stop'
 $name = '{RULE_NAME}'
+$display = '{DISPLAY_NAME}'
 Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-New-NetFirewallRule -Name $name -DisplayName 'TrueNorth range: ICMPv4 echo request (in)' `
-  -Direction Inbound -Protocol ICMPv4 -IcmpType 8 -Action Allow -Profile Domain,Private,Public `
-  -Enabled True | Out-Null
+Get-NetFirewallRule -DisplayName $display -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -Name $name -DisplayName $display -Direction Inbound -Protocol ICMPv4 -IcmpType 8 -Action Allow -Profile Domain,Private,Public -Enabled True | Out-Null
 exit 0
 """
 
