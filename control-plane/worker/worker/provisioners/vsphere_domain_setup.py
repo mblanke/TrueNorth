@@ -186,7 +186,7 @@ try {
   # Students may read the policy that applies to them (the Password Settings Container is
   # Domain Admins only by default), so a course step can read its lockout threshold.
   $dn = (Get-ADFineGrainedPasswordPolicy -Identity $pso).DistinguishedName
-  & dsacls.exe $dn /G "$($d.NetBIOSName)\$group`:GR" | Out-Null
+  & dsacls.exe $dn /G "$($d.NetBIOSName)\\$group`:GR" | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'dsacls' }
   $p = Get-ADFineGrainedPasswordPolicy -Identity $pso
   if ($p.LockoutThreshold -ne __COUNT__ -or -not (Get-ADFineGrainedPasswordPolicySubject -Identity $pso |
