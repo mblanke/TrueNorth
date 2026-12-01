@@ -24,8 +24,12 @@ Administrator (``_guest``; the domain's Administrator since the promotion):
    the ``time_source`` node); DNS query logging to ``%SystemRoot%\\System32\\dns\\dns.log``
    and the DNS Server Analytical log; when the DC's gateway is a pfSense firewall of the range (which
    answers for the range only), names outside the domain are forwarded to it with root hints
-   off; last, account lockout (``LOCKOUT``), written into the Default Domain Policy itself so
-   a policy refresh keeps it, then applied. It reaches the members' local accounts too.
+   off; last, account lockout (``LOCKOUT``) as a fine-grained password policy (``PSO_NAME``)
+   on the Students group (``STUDENTS_GROUP``, every ``role: user`` domain user; ADR 0022 §6).
+   The Default Domain Policy keeps threshold 0, so the accounts TrueNorth manages the VMs with
+   (the domain and local Administrators) never lock; a course reading
+   ``Get-ADDefaultDomainPasswordPolicy`` sees 0 and must read
+   ``Get-ADUserResultantPasswordPolicy`` for a Student instead.
 
 The provisioner then turns on VMware Tools' periodic time sync for the DC
 (vsphere_api._setup_domains): the DC follows its host's clock and the domain follows the DC.
@@ -58,11 +62,12 @@ AD_WAIT = int(os.environ.get("VSPHERE_DOMAIN_SETUP_AD_WAIT", "600"))
 # Seconds the whole setup may take, never past the build's budget.
 SETUP_TIMEOUT = float(os.environ.get("VSPHERE_DOMAIN_SETUP_TIMEOUT", "1500"))
 MIN_START = 120  # seconds of budget the setup needs; less, and it is skipped
-# Account lockout (C557 4.3: with threshold 0 no account ever locks): attempts, minutes locked,
-# minutes before the count resets.
+# Account lockout for Students (C557 4.3: with threshold 0 no account ever locks): attempts,
+# minutes locked, minutes before the count resets. A fine-grained password policy on the
+# Students group only (ADR 0022 §6).
 LOCKOUT = (5, 15, 15)
-# The Default Domain Policy's GUID: the same in every domain.
-DEFAULT_DOMAIN_POLICY = "{31B2F340-016D-11D2-945F-00C04FB984F9}"
+STUDENTS_GROUP = "TrueNorth Students"
+PSO_NAME = "TrueNorth Students lockout"
 
 AD_NOT_READY = 50
 USER_CODES = {
@@ -70,6 +75,7 @@ USER_CODES = {
     51: "could not be created or reset",
     52: "was set but its password does not validate",
     53: "its password was not delivered to the guest",
+    54: f"was set but could not be put in the {STUDENTS_GROUP} group (no lockout for it)",
 }
 
 # One domain user; its password is in __SECRET__ (deleted in every case).
@@ -98,6 +104,15 @@ try {
     }
     if (__ADMIN__) { Add-ADGroupMember -Identity 'Domain Admins' -Members $name }
   } catch { exit 51 }
+  if (-not (__ADMIN__)) {  # a Student: the lockout policy's group (ADR 0022 §6)
+    try {
+      $group = '__GROUP__'
+      if (-not (Get-ADGroup -Filter "Name -eq '$group'")) {
+        New-ADGroup -Name $group -GroupScope Global -GroupCategory Security -Description 'TrueNorth range Students (lockout policy)'
+      }
+      Add-ADGroupMember -Identity $group -Members $name
+    } catch { exit 54 }
+  }
   Add-Type -AssemblyName System.DirectoryServices.AccountManagement
   $ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext('Domain', $d.DNSRoot)
   if ($ctx.ValidateCredentials($name, $plain)) { exit 0 }
@@ -140,30 +155,28 @@ try {
   $gw = '__GATEWAY__'
   if ($gw) { Set-DnsServerForwarder -IPAddress $gw -UseRootHint $false }
 } catch { $rc = $rc -bor 4 }
-# Account lockout, last: in the Default Domain Policy (a policy refresh re-applies it to the
-# domain), its version raised so clients take it, then applied at once.
+# Account lockout, last, for the Students group only (ADR 0022 §6): a fine-grained password
+# policy, so the Default Domain Policy (threshold 0) and the accounts TrueNorth manages the
+# VMs with (the domain and local Administrators) never lock.
 try {
-  $gpo = '__GPO__'
-  $dir = Join-Path $env:SystemRoot "SYSVOL\\domain\\Policies\\$gpo"
-  $inf = Join-Path $dir 'MACHINE\\Microsoft\\Windows NT\\SecEdit\\GptTmpl.inf'
-  $text = [IO.File]::ReadAllText($inf)
-  if ($text -notmatch '(?m)^\\[System Access\\]') { $text = $text.TrimEnd() + "`r`n[System Access]`r`n" }
-  foreach ($kv in @(@('LockoutBadCount', __COUNT__), @('ResetLockoutCount', __WINDOW__), @('LockoutDuration', __DURATION__))) {
-    $line = "$($kv[0]) = $($kv[1])"
-    if ($text -match "(?m)^$($kv[0])\\s*=[^\\r\\n]*") { $text = $text -replace "(?m)^$($kv[0])\\s*=[^\\r\\n]*", $line }
-    else { $text = $text -replace '(?m)^\\[System Access\\]\\r?\\n', "[System Access]`r`n$line`r`n" }
+  $group = '__GROUP__'
+  if (-not (Get-ADGroup -Filter "Name -eq '$group'")) {
+    New-ADGroup -Name $group -GroupScope Global -GroupCategory Security -Description 'TrueNorth range Students (lockout policy)'
   }
-  [IO.File]::WriteAllText($inf, $text, [Text.Encoding]::Unicode)
-  $dn = "CN=$gpo,CN=Policies,CN=System,$($d.DistinguishedName)"
-  $v = [int](Get-ADObject -Identity $dn -Properties versionNumber).versionNumber + 1
-  $ini = Join-Path $dir 'GPT.INI'
-  $gpt = [IO.File]::ReadAllText($ini) -replace '(?m)^Version=\\d+', "Version=$v"
-  [IO.File]::WriteAllText($ini, $gpt, [Text.Encoding]::ASCII)
-  Set-ADObject -Identity $dn -Replace @{versionNumber = $v}
-  Set-ADDefaultDomainPasswordPolicy -Identity $d.DNSRoot -LockoutThreshold __COUNT__ `
-    -LockoutDuration (New-TimeSpan -Minutes __DURATION__) -LockoutObservationWindow (New-TimeSpan -Minutes __WINDOW__)
-  & gpupdate.exe /target:computer /force | Out-Null
-  if ((Get-ADDefaultDomainPasswordPolicy -Identity $d.DNSRoot).LockoutThreshold -ne __COUNT__) { throw 'lockout' }
+  $pso = '__PSO__'
+  if (-not (Get-ADFineGrainedPasswordPolicy -Filter "Name -eq '$pso'")) {
+    New-ADFineGrainedPasswordPolicy -Name $pso -Precedence 10 -ComplexityEnabled $true -MinPasswordLength 7 `
+      -MinPasswordAge 0 -MaxPasswordAge 0 -PasswordHistoryCount 0 -ReversibleEncryptionEnabled $false `
+      -LockoutThreshold __COUNT__ -LockoutDuration (New-TimeSpan -Minutes __DURATION__) `
+      -LockoutObservationWindow (New-TimeSpan -Minutes __WINDOW__)
+  } else {
+    Set-ADFineGrainedPasswordPolicy -Identity $pso -LockoutThreshold __COUNT__ `
+      -LockoutDuration (New-TimeSpan -Minutes __DURATION__) -LockoutObservationWindow (New-TimeSpan -Minutes __WINDOW__)
+  }
+  Add-ADFineGrainedPasswordPolicySubject -Identity $pso -Subjects $group
+  $p = Get-ADFineGrainedPasswordPolicy -Identity $pso
+  if ($p.LockoutThreshold -ne __COUNT__ -or -not (Get-ADFineGrainedPasswordPolicySubject -Identity $pso |
+      Where-Object { $_.Name -eq $group })) { throw 'lockout' }
 } catch { $rc = $rc -bor 8 }
 exit (__BASE__ + $rc)
 """
@@ -240,6 +253,7 @@ def user_command(acct: guest.RangeAccount) -> guest.GuestCommand:
         wait=str(AD_WAIT),
         name=products._q(acct.username),
         admin="$true" if acct.admin else "$false",
+        group=STUDENTS_GROUP,
     )
     return products.command(f"domain-user:{acct.username}", script, {0, *USER_CODES})
 
@@ -250,7 +264,8 @@ def domain_command(p: SetupPlan) -> guest.GuestCommand:
         DOMAIN_SCRIPT,
         wait=str(AD_WAIT),
         gateway=products._q(p.gateway),
-        gpo=DEFAULT_DOMAIN_POLICY,
+        group=STUDENTS_GROUP,
+        pso=PSO_NAME,
         count=str(count),
         duration=str(duration),
         window=str(window),

@@ -180,6 +180,11 @@ def test_the_user_script_creates_or_resets_then_proves_the_password():
     assert "Remove-Item -LiteralPath $f" in student.split("finally")[-1]
     assert "if ($false) { Add-ADGroupMember -Identity 'Domain Admins'" in student
     assert "if ($true) { Add-ADGroupMember -Identity 'Domain Admins'" in helpdesk
+    # A Student (role: user) joins the lockout policy's group; an admin never does (ADR 0022 §6).
+    assert "if (-not ($false)) {" in student and "if (-not ($true)) {" in helpdesk
+    assert (
+        f"$group = '{ds.STUDENTS_GROUP}'" in student and "Add-ADGroupMember -Identity $group -Members $name" in student
+    )
 
 
 def test_the_domain_settings_script():
@@ -192,13 +197,16 @@ def test_the_domain_settings_script():
     assert "Set-DnsServerDiagnostics -Queries $true" in script and "-EnableLoggingToFile $true" in script
     assert "wevtutil.exe sl 'Microsoft-Windows-DNSServer/Analytical' /e:true /q:true" in script
     assert "$gw = '10.0.2.1'" in script and "Set-DnsServerForwarder -IPAddress $gw -UseRootHint $false" in script
-    # Lockout in the Default Domain Policy (a refresh re-applies it), its version raised, last.
-    assert f"$gpo = '{ds.DEFAULT_DOMAIN_POLICY}'" in script
-    assert "@('LockoutBadCount', 5), @('ResetLockoutCount', 15), @('LockoutDuration', 15)" in script
-    assert "Set-ADObject -Identity $dn -Replace @{versionNumber = $v}" in script and "Version=$v" in script
-    assert "-LockoutThreshold 5" in script
-    assert '=[^\\r\\n]*"' in script  # CRLF kept in GptTmpl.inf
-    assert script.index("w32tm") < script.index("Set-DnsServerDiagnostics") < script.index("LockoutBadCount")
+    # Lockout only for the Students group, as a fine-grained password policy (ADR 0022 §6); the
+    # Default Domain Policy, and so every Administrator TrueNorth uses, is never touched.
+    assert f"$pso = '{ds.PSO_NAME}'" in script and f"$group = '{ds.STUDENTS_GROUP}'" in script
+    assert "New-ADFineGrainedPasswordPolicy -Name $pso -Precedence 10" in script
+    assert "-LockoutThreshold 5 -LockoutDuration (New-TimeSpan -Minutes 15)" in script
+    assert "Add-ADFineGrainedPasswordPolicySubject -Identity $pso -Subjects $group" in script
+    assert "-MinPasswordAge 0" in script  # Students may change the generic password (ADR 0022 §4)
+    for never in ("Set-ADDefaultDomainPasswordPolicy", "GptTmpl", "SYSVOL", "gpupdate"):
+        assert never not in script
+    assert script.index("w32tm") < script.index("Set-DnsServerDiagnostics") < script.index("FineGrained")
 
 
 @pytest.mark.parametrize(
@@ -272,9 +280,11 @@ def test_no_pfsense_gateway_means_no_forwarder_and_says_so():
     assert "$gw = ''" in dict(s.ran)["domain-settings"]
 
 
-def test_a_missing_lockout_line_is_inserted_with_crlf():
-    script = ds.DOMAIN_SCRIPT
-    assert "-replace '(?m)^\\[System Access\\]\\r?\\n', \"[System Access]`r`n$line`r`n\"" in script
+@pytest.mark.parametrize("code", [54])
+def test_a_student_not_in_the_lockout_group_is_not_reported(code):
+    s = FakeSession({"domain-user:student": [code]})
+    out = ds.run(_session_for(s), _plan(), 100)
+    assert "student" not in out["users"] and "group (no lockout for it)" in out["detail"]
 
 
 def test_a_dc_with_no_other_accounts_still_gets_its_settings():
