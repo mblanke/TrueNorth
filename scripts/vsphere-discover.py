@@ -85,6 +85,7 @@ RANGE_SIZES_FALLBACK = [
     {"name": "red-team", "vms": 28, "vcpu": 67, "ram_gb": 149.0, "disk_tb": 2.07},
     {"name": "red-vs-blue", "vms": 40, "vcpu": 82, "ram_gb": 162.0, "disk_tb": 1.33},
     {"name": "large-enterprise", "vms": 50, "vcpu": 142, "ram_gb": 375.0, "disk_tb": 7.18},
+    {"name": "colosseum", "vms": 31, "vcpu": 92, "ram_gb": 249.0, "disk_tb": 4.41},  # 2026-11-30
 ]
 RANGE_CAPACITY_SCRIPT = Path(__file__).resolve().parent / "range-capacity.py"
 

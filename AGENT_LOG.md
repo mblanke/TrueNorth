@@ -468,3 +468,20 @@
   - joined members lose non-AD DNS (no forwarder on the DC);
   - the on-site Windows 11 checklist is in runbook §7.4.
 - Next: at the office, build medium-enterprise and run the runbook §7.4 checks.
+
+## 2026-11-30 (later) — Colosseum range template (Mac)
+
+- Built `content/ranges/colosseum/template.yaml` from the owner's COLOSSEUM network diagram
+  (branch `feat/colosseum-range`, cut from main 9c66a55f). 31 VMs: greyspace 22.0.0.0/16
+  (ACE = fake internet / traffic gen, red cell), transit 10.0.0.0/24, DMZ, SOC, corp.ca DOMAIN
+  with OT; TAPs on DMZ and DOMAIN mirrored to SIEM and Arkime.
+- Owner decisions: range template only (no new images, no deploy); tools without an image are
+  ubuntu hosts tagged `needs-image`; issue #235 stopgap: fw01 (pfSense for the vMX) is the edge
+  and holds every gateway incl. 22.0.0.1, rtr01 (VyOS) declared beside the path.
+- Also: `docs/lab-checks/colosseum.md`, test lists, vsphere-discover size fallback.
+- DoD: 14764 passed; 2 errors were `AF_UNIX path too long` (Mac sandbox TMPDIR), pass with a
+  short TMPDIR. Verifier: PASS.
+- Open: whether colosseum counts toward the "8 templates" certification in
+  `docs/last-mile-plan.md`; images or installs for the needs-image tools; building it on site.
+- Next: owner's word to push and open the PR.
+||||||| 9c66a55f

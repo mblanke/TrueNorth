@@ -1,0 +1,491 @@
+id: colosseum
+name: Colosseum
+version: "1.0"
+description: |
+  The Colosseum range, taken from the owner's network diagram (last updated 07 Jan 2025).
+  A router toward the CSTEU core carries the GREYSPACE simulated internet (22.0.0.0/16:
+  fake internet, threat intel, mail, social, and a red cell) and the CORP.CA transit to a
+  firewall. Behind the firewall are a DMZ (CMS web server), a SOC (SIEM, Carbon Black,
+  Velociraptor, IRIS-DFIR, Arkime, Assembly Line, analyst workstation) and the corp.ca
+  DOMAIN (DC, Exchange, file server, four named user workstations, an OT cell with a PLC,
+  HMI and historian, and an Ansible host). TAPs on the DMZ and DOMAIN feed the SIEM and
+  Arkime.
+
+  Tools that have no golden image yet are labelled hosts on a base image and tagged
+  needs-image: their software is installed per course or after a later image build.
+author: TrueNorth Range
+difficulty: advanced
+vm_count: 31  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
+
+network:
+  vlans:
+    # Diagram segment 0. The red cell (Team Server, Caldera, Kali) shares it, as drawn.
+    - id: 220
+      name: greyspace
+      cidr: "22.0.0.0/16"
+      description: "GREYSPACE simulated internet: fake internet, threat intel, mail, social, red cell"
+    # Diagram segment 1: CORP.CA, router eth2 10.0.0.1 to firewall vmx1 10.0.0.2. No VMs.
+    - id: 221
+      name: transit
+      cidr: "10.0.0.0/24"
+      description: "CORP.CA transit between the core router and the firewall"
+    # Diagram segment 2 (firewall vmx2).
+    - id: 222
+      name: dmz
+      cidr: "172.16.0.0/24"
+      description: "DMZ: public CMS web server"
+    # Diagram segment 3 (firewall vmx3).
+    - id: 223
+      name: soc
+      cidr: "192.168.1.0/24"
+      description: "Security operations: SIEM, EDR, DFIR, packet capture, malware analysis"
+    # Diagram segment 4 (firewall vmx0): corp.ca users, servers and the OT cell.
+    - id: 224
+      name: domain
+      cidr: "10.10.0.0/24"
+      description: "corp.ca domain: DC, Exchange, file server, workstations, OT, Ansible"
+    # The two TAPs. SPAN only: the SIEM's and Arkime's monitor NICs receive copies here and
+    # hold no address, so nothing is routed to them and they need no gateway.
+    - id: 225
+      name: span_dmz
+      cidr: "10.250.225.0/24"
+      isolated: true
+      description: "TAP on the DMZ (mirror copies for SIEM and Arkime, no addresses)"
+    - id: 226
+      name: span_domain
+      cidr: "10.250.226.0/24"
+      isolated: true
+      description: "TAP on the DOMAIN (mirror copies for SIEM and Arkime, no addresses)"
+
+  firewall_rules:
+    - name: dmz-tap
+      src: dmz
+      dst: span_dmz
+      action: mirror
+      note: "Diagram TAP on segment 2: DMZ traffic copied to SIEM and Arkime"
+    - name: domain-tap
+      src: domain
+      dst: span_domain
+      action: mirror
+      note: "Diagram TAP on segment 4: DOMAIN traffic copied to SIEM and Arkime"
+    - name: greyspace-to-dmz-web
+      src: greyspace
+      dst: dmz
+      ports: [80, 443]
+      action: allow
+    - name: greyspace-to-domain-mail
+      src: greyspace
+      dst: domain
+      ports: [25, 443]
+      action: allow
+    - name: domain-to-greyspace
+      src: domain
+      dst: greyspace
+      ports: [25, 53, 80, 443]
+      action: allow
+    - name: dmz-to-greyspace
+      src: dmz
+      dst: greyspace
+      ports: [53, 80, 443]
+      action: allow
+    - name: soc-to-all
+      src: soc
+      dst: "*"
+      action: allow
+    - name: logs-to-soc
+      src: "*"
+      dst: soc
+      ports: [514, 5044, 9200, 8000, 8001]
+      action: allow
+    - name: greyspace-to-domain-deny
+      src: greyspace
+      dst: domain
+      action: deny
+    - name: dmz-to-domain-deny
+      src: dmz
+      dst: domain
+      action: deny
+
+nodes:
+  # --- Core: router toward CSTEU core (uplink 3198) and the firewall ---
+  # Issue #235 stopgap: the worker cannot chain appliances yet (router, transit network,
+  # firewall). Until it can, fw01 is the edge: it takes the WAN uplink and holds every
+  # zone's gateway, greyspace's 22.0.0.1 included, so traffic between GREYSPACE and CORP.CA
+  # still crosses the firewall. rtr01 is declared as drawn on transit and greyspace but sits
+  # beside the path. When #235 lands, rtr01 becomes the edge with 22.0.0.1 (eth1) and
+  # 10.0.0.1 (eth2), and fw01 drops its greyspace leg.
+  - id: rtr01
+    name: CSTEU Core Router
+    role: router
+    os: vyos
+    vlan: transit
+    ip: "10.0.0.1"
+    specs: { cores: 2, memory_mb: 2048, disk_gb: 10 }
+    services: [routing, nat]
+    interfaces:
+      - vlan: transit        # eth2
+        ip: "10.0.0.1"
+      - vlan: greyspace      # eth1; #235: 22.0.0.1 in the diagram, held by fw01 until then
+        ip: "22.0.0.2"
+
+  - id: fw01
+    name: Firewall
+    role: firewall
+    os: pfsense             # stands in for the diagram's Juniper vMX (no vMX image)
+    vlan: transit
+    ip: "10.0.0.2"
+    specs: { cores: 4, memory_mb: 4096, disk_gb: 40 }
+    services: [firewall, nat]
+    edge: true
+    interfaces:
+      - vlan: transit        # vmx1
+        ip: "10.0.0.2"
+      - vlan: dmz            # vmx2
+        ip: "172.16.0.1"
+      - vlan: soc            # vmx3
+        ip: "192.168.1.1"
+      - vlan: domain         # vmx0
+        ip: "10.10.0.1"
+      - vlan: greyspace      # #235 stopgap only (see above)
+        ip: "22.0.0.1"
+
+  # --- GREYSPACE (segment 0) ---
+  - id: ace
+    name: ACE
+    role: internet_simulator
+    os: greyspace-host
+    vlan: greyspace
+    ip: "22.0.0.10"
+    specs: { cores: 4, memory_mb: 8192, disk_gb: 100 }
+    services: [fake_internet, traffic_generation, dns, http]
+    tags: [fake-internet]
+
+  - id: uas
+    name: User Agent Server
+    role: traffic_generator
+    os: usersim
+    vlan: greyspace
+    ip: "22.0.0.12"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 40 }
+    services: [user_simulation]
+
+  - id: mail
+    name: Mail Server
+    role: mail_server
+    os: ubuntu-2404
+    vlan: greyspace
+    ip: "22.0.0.14"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
+    services: [postfix, dovecot]
+
+  - id: rainloop
+    name: RainLoop
+    role: webmail
+    os: ubuntu-2404
+    vlan: greyspace
+    ip: "22.0.0.16"
+    specs: { cores: 1, memory_mb: 2048, disk_gb: 20 }
+    services: [rainloop, nginx]
+    tags: [needs-image]
+
+  - id: twitter
+    name: Twitter.com
+    role: social_media
+    os: ubuntu-2404
+    vlan: greyspace
+    ip: "22.0.0.17"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 40 }
+    services: [social_media_sim, nginx]
+    tags: [needs-image]
+
+  - id: opencti
+    name: OpenCTI
+    role: threat_intel
+    os: ubuntu-2404
+    vlan: greyspace
+    ip: "22.0.0.30"
+    specs: { cores: 4, memory_mb: 16384, disk_gb: 100 }
+    services: [opencti, elasticsearch, redis, rabbitmq]
+    tags: [needs-image]
+
+  - id: misp
+    name: MISP
+    role: threat_intel
+    os: ubuntu-2404
+    vlan: greyspace
+    ip: "22.0.0.31"
+    specs: { cores: 2, memory_mb: 8192, disk_gb: 60 }
+    services: [misp]
+    tags: [needs-image]
+
+  # Red cell. The diagram gives Team Server and Kali DHCP; every range VM gets a static
+  # address, so they take .50 and .51.
+  - id: teamserver
+    name: Team Server
+    role: c2_server
+    os: kali-2024
+    vlan: greyspace
+    ip: "22.0.0.50"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
+    services: [sliver, mythic]
+    tags: [red-team]
+
+  - id: caldera
+    name: Caldera
+    role: adversary_emulation
+    os: ubuntu-2404
+    vlan: greyspace
+    ip: "22.0.0.35"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 40 }
+    services: [caldera]
+    tags: [red-team, needs-image]
+
+  - id: kali
+    name: Kali
+    role: attacker
+    os: kali-2024
+    vlan: greyspace
+    ip: "22.0.0.51"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
+    tags: [red-team]
+
+  # --- DMZ (segment 2) ---
+  - id: cms
+    name: CMS Web Server
+    role: web_server
+    os: ubuntu-2404
+    vlan: dmz
+    ip: "172.16.0.10"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 40 }
+    services: [nginx, php, mariadb, wordpress]
+    tags: [needs-image]
+
+  # --- SOC (segment 3) ---
+  - id: siem
+    name: SIEM
+    role: siem
+    os: ubuntu-2404
+    vlan: soc
+    ip: "192.168.1.10"
+    # Management on soc; sniffs both TAPs (no address on the monitor NICs).
+    interfaces:
+      - vlan: soc
+      - vlan: span_dmz
+        monitor: true
+      - vlan: span_domain
+        monitor: true
+    specs: { cores: 8, memory_mb: 32768, disk_gb: 1000 }
+    services: [opensearch, opensearch_dashboards, logstash]
+    tags: [needs-image]
+
+  - id: carbonblack
+    name: Carbon Black
+    role: edr
+    os: ubuntu-2404
+    vlan: soc
+    ip: "192.168.1.11"
+    specs: { cores: 4, memory_mb: 16384, disk_gb: 200 }
+    services: [carbon_black_edr]
+    tags: [needs-image]
+
+  - id: velociraptor
+    name: Velociraptor
+    role: edr
+    os: ubuntu-2404
+    vlan: soc
+    ip: "192.168.1.12"
+    specs: { cores: 4, memory_mb: 8192, disk_gb: 200 }
+    services: [velociraptor_server]
+    tags: [needs-image]
+
+  - id: iris
+    name: IRIS-DFIR
+    role: case_management
+    os: ubuntu-2404
+    vlan: soc
+    ip: "192.168.1.13"
+    specs: { cores: 2, memory_mb: 8192, disk_gb: 100 }
+    services: [iris_dfir]
+    tags: [needs-image]
+
+  - id: arkime
+    name: Arkime
+    role: packet_capture
+    os: ubuntu-2404
+    vlan: soc
+    ip: "192.168.1.14"
+    interfaces:
+      - vlan: soc
+      - vlan: span_dmz
+        monitor: true
+      - vlan: span_domain
+        monitor: true
+    specs: { cores: 4, memory_mb: 16384, disk_gb: 1000 }
+    services: [arkime, opensearch]
+    tags: [needs-image]
+
+  - id: assemblyline
+    name: Assembly Line
+    role: malware_analysis
+    os: ubuntu-2404
+    vlan: soc
+    ip: "192.168.1.15"
+    specs: { cores: 8, memory_mb: 32768, disk_gb: 200 }
+    services: [assemblyline]
+    tags: [needs-image]
+
+  - id: analyst01
+    name: Analyst-01
+    role: analyst_workstation
+    os: windows-11
+    vlan: soc
+    ip: "192.168.1.101"
+    specs: { cores: 4, memory_mb: 8192, disk_gb: 100 }
+
+  # --- DOMAIN (segment 4): corp.ca ---
+  - id: dc
+    name: DC
+    role: domain_controller
+    os: windows-server-2022
+    vlan: domain
+    ip: "10.10.0.10"
+    specs: { cores: 4, memory_mb: 8192, disk_gb: 100 }
+    services: [active_directory, dns, gpo]
+    ad_forest: corp.ca
+
+  - id: exchange
+    name: EXCHANGE
+    role: mail_server
+    os: windows-server-2022
+    vlan: domain
+    ip: "10.10.0.12"
+    specs: { cores: 4, memory_mb: 16384, disk_gb: 200 }
+    services: [exchange_2019, owa, smtp]
+
+  - id: file
+    name: FILE
+    role: file_server
+    os: windows-server-2022
+    vlan: domain
+    ip: "10.10.0.14"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 200 }
+    services: [smb]
+
+  - id: wkstn-01
+    name: WKSTN-01 (Rick Sanchez)
+    role: workstation
+    os: windows-11
+    vlan: domain
+    ip: "10.10.0.101"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
+    user_profile: rick_sanchez
+
+  - id: wkstn-02
+    name: WKSTN-02 (Natalie Simpson)
+    role: workstation
+    os: windows-11
+    vlan: domain
+    ip: "10.10.0.102"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
+    user_profile: natalie_simpson
+
+  - id: wkstn-03
+    name: WKSTN-03 (Joseph Marshall)
+    role: workstation
+    os: windows-11
+    vlan: domain
+    ip: "10.10.0.103"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
+    user_profile: joseph_marshall
+
+  - id: wkstn-04
+    name: WKSTN-04 (Cameron Hamilton)
+    role: workstation
+    os: windows-11
+    vlan: domain
+    ip: "10.10.0.104"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
+    user_profile: cameron_hamilton
+
+  - id: ansible
+    name: ANSIBLE
+    role: automation
+    os: ubuntu-2404
+    vlan: domain
+    ip: "10.10.0.199"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 40 }
+    services: [ansible, ssh]
+    tags: [management]
+
+  - id: plc
+    name: PLC
+    role: plc
+    os: ubuntu-2404
+    vlan: domain
+    ip: "10.10.0.201"
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 10 }
+    services: [openplc, modbus_tcp]
+
+  - id: hmi
+    name: HMI
+    role: hmi
+    os: windows-10-ltsc
+    vlan: domain
+    ip: "10.10.0.220"
+    specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
+    services: [scada_hmi_sim]
+
+  - id: historian
+    name: HISTORIAN
+    role: historian
+    os: windows-server-2019
+    vlan: domain
+    ip: "10.10.0.225"
+    specs: { cores: 4, memory_mb: 8192, disk_gb: 200 }
+    services: [osisoft_pi_sim]
+
+accounts:
+  # Core
+  - { machine: rtr01, username: vyos, generate: true, role: admin, student_visible: false }
+  - { machine: fw01, username: admin, generate: true, role: admin, student_visible: false }
+  # GREYSPACE (white cell and red cell)
+  - { machine: ace, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: uas, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: mail, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: rainloop, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: twitter, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: opencti, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: misp, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: teamserver, username: kali, generate: true, role: admin, student_visible: false }
+  - { machine: caldera, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: kali, username: kali, generate: true, role: admin, student_visible: false }
+  # DMZ
+  - { machine: cms, username: ubuntu, generate: true, role: admin, student_visible: false }
+  # SOC
+  - { machine: siem, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: siem, username: analyst, generate: true, role: user, student_visible: true,
+      notes: "Analyst login to the SIEM host (OS account)" }
+  - { machine: carbonblack, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: velociraptor, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: velociraptor, username: analyst, generate: true, role: user, student_visible: true }
+  - { machine: iris, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: iris, username: analyst, generate: true, role: user, student_visible: true }
+  - { machine: arkime, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: arkime, username: analyst, generate: true, role: user, student_visible: true }
+  - { machine: assemblyline, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: analyst01, username: Administrator, generate: true, role: admin, student_visible: false }
+  - { machine: analyst01, username: analyst, generate: true, role: user, student_visible: true,
+      notes: "The Student's SOC workstation" }
+  # DOMAIN
+  - { machine: dc, username: Administrator, generate: true, role: admin, student_visible: false,
+      notes: "Local Administrator; also the first corp.ca domain admin once AD DS is promoted" }
+  - { machine: exchange, username: Administrator, generate: true, role: admin, student_visible: false }
+  - { machine: file, username: Administrator, generate: true, role: admin, student_visible: false }
+  - { machine: wkstn-01, username: Administrator, generate: true, role: admin, student_visible: false }
+  - { machine: wkstn-02, username: Administrator, generate: true, role: admin, student_visible: false }
+  - { machine: wkstn-03, username: Administrator, generate: true, role: admin, student_visible: false }
+  - { machine: wkstn-04, username: Administrator, generate: true, role: admin, student_visible: false }
+  - { machine: ansible, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: plc, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: hmi, username: Administrator, generate: true, role: admin, student_visible: false }
+  - { machine: historian, username: Administrator, generate: true, role: admin, student_visible: false }

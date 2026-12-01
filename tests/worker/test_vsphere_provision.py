@@ -2149,8 +2149,8 @@ class TestMirrorPlan:
         assert infra.mirror_rules(tpl) == [{"action": "MIRROR", "dst": "x"}]
         assert infra.mirror_rules({}) == []
 
-    # colosseum (span_domain, span_dmz) joins this list when its template lands in content/ranges.
     @pytest.mark.parametrize(("name", "expected"), [
+        ("colosseum", {"span_dmz": ["dmz"], "span_domain": ["domain"]}),
         ("soc-training", {"network_monitoring": ["attacker_infra", "victim_network", "soc_tools", "management"]}),
         ("red-vs-blue", {"network_monitoring": ["management", "corporate_lan", "dmz", "server_vlan", "blue_team",
                                                 "red_team"]}),

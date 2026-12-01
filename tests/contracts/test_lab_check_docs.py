@@ -30,10 +30,11 @@ RANGE_DIR = ROOT / "content/ranges"
 LAB_CHECKS = ROOT / "docs/lab-checks"
 COURSE_FILES = sorted(COURSE_DIR.glob("*.yaml"))
 
-# The eight range templates with course material (content/ranges/ holds only
-# these directories). Card #478: docs/lab-checks/<name>.md for each.
+# Every range template in content/ranges/ (the eight with course material, plus
+# colosseum). Card #478: docs/lab-checks/<name>.md for each.
 TEMPLATES = [
     "cloud-security",
+    "colosseum",
     "greyspace-internet",
     "large-enterprise",
     "medium-enterprise",
