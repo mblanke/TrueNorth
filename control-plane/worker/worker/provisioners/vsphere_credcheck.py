@@ -161,6 +161,40 @@ exit $failed
 """
 
 
+# Proof for a Windows account that cannot log in through guest operations: a domain user on a
+# domain controller (Domain Users may not log on locally there; #621). As the admin session,
+# the new password read from a file (deleted in every case) is checked with
+# PrincipalContext.ValidateCredentials: against the domain on a DC, else the local SAM.
+VALIDATE_SCRIPT = """$ErrorActionPreference = 'Stop'
+$f = '{path}'
+try {{
+  $p = [IO.File]::ReadAllText($f)
+  Add-Type -AssemblyName System.DirectoryServices.AccountManagement
+  $kind = if ((Get-CimInstance Win32_ComputerSystem).DomainRole -ge 4) {{ 'Domain' }} else {{ 'Machine' }}
+  $ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext($kind)
+  if ($ctx.ValidateCredentials('{user}', $p)) {{ exit 0 }}
+  exit 1
+}} finally {{
+  Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+}}
+"""
+
+
+def _validated_in_guest(session: guest.GuestSession, acct: guest.RangeAccount, deadline: float) -> bool:
+    """Whether ``acct``'s password validates in the Windows guest ``session`` (an admin) is in.
+    Never raises; no secret on the command line."""
+    path = rf"C:\Windows\Temp\tn-check-{secrets.token_hex(8)}.txt"
+    args = (f"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
+            f"{_encoded(VALIDATE_SCRIPT.format(path=_ps(path), user=_ps(acct.username)))}")
+    try:
+        session.upload(path, acct.password.reveal().encode(), deadline)
+        status, code = session.run(guest.GuestCommand("rotate-check", POWERSHELL, args, frozenset({0, 1})), deadline)
+    except Exception:  # noqa: BLE001 — not verified
+        _remove(session, "windows", path, "", deadline)
+        return False
+    return status == "ok" and code == 0
+
+
 def commands(family: str, login: guest.GuestCredentials, data_path: str, sudo_path: str) -> guest.GuestCommand:
     """The one command that sets the uploaded passwords and deletes the files (no secret in it)."""
     if family == "windows":
@@ -224,6 +258,11 @@ def rotate(session: guest.GuestSession, family: str, changes: list[guest.RangeAc
         error = guest.redact(getattr(exc, "msg", None) or str(exc) or type(exc).__name__, *hidden)[:300]
         _remove(session, family, data_path, sudo_path, deadline)
     verified = _verify(changes, family, session_for, session, deadline if own and not error else None)
+    if family == "windows" and not own and not error:
+        # A login refused for want of the right to log on (a domain user on a DC), not the password.
+        verified += [a.username for a in changes
+                     if a.username not in verified and _validated_in_guest(session, a, deadline)]
+        verified = [a.username for a in changes if a.username in verified]
     return verified, error
 
 

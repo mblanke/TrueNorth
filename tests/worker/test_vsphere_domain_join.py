@@ -235,7 +235,7 @@ def test_join_sets_dns_to_the_dc_joins_with_the_password_from_a_file_reboots_the
         "domain": "corp.range.local",
         "dc": "r-dc01",
     }
-    assert s.labels() == ["role-setup-init", "domain-join", "domain-verify"]
+    assert s.labels() == ["role-setup-init", "domain-time", "domain-join", "domain-verify"]
     assert reboots == [100]
     assert s.creds.username == "Administrator" and s.creds.password.reveal() == LOCAL_PASSWORD
     assert s.sent[vp.JOIN_SECRET] == DC_PASSWORD.encode()  # by file transfer only
@@ -247,6 +247,23 @@ def test_join_sets_dns_to_the_dc_joins_with_the_password_from_a_file_reboots_the
     assert "$cs.PartOfDomain" in verify and "$domain = 'corp.range.local'" in verify
     assert "Test-ComputerSecureChannel" in verify
     assert all(DC_PASSWORD not in script and LOCAL_PASSWORD not in script for _, script in s.ran)
+
+
+def test_before_the_join_the_rtc_is_read_as_utc_and_the_clock_follows_the_domain():
+    # #621: Windows read vSphere's UTC hardware clock as Eastern local time (5 h ahead in UTC).
+    s = FakeSession({"domain-join": [3010]})
+    dj.join(_session_for(s), _plan(), 100, lambda session, d: None)
+    time = dict(s.ran)["domain-time"]
+    assert "-Name RealTimeIsUniversal -PropertyType DWord -Value 1" in time
+    assert "w32tm /config /syncfromflags:domhier /update" in time
+
+
+@pytest.mark.parametrize("how", ["exit", "raise"])
+def test_a_clock_step_that_fails_does_not_stop_the_join(how):
+    s = FakeSession({"domain-time": [7]} if how == "exit" else {}, raise_on="domain-time" if how == "raise" else "")
+    out = dj.join(_session_for(s), _plan(), 100, lambda session, d: None)
+    assert out["status"] == "ok" and "its clock was not set to the domain's" in out["detail"]
+    assert "domain-join" in s.labels() and DC_PASSWORD not in out["detail"]
 
 
 def test_an_already_joined_vm_is_not_rebooted_but_still_verified():

@@ -90,6 +90,10 @@
     "network": {
       "type": "object"
     },
+    "time_source": {
+      "type": "string",
+      "description": "The node id whose address the range's Linux machines (systemd-timesyncd) and its pfSense firewall (ntpd) take their time from, typically the domain controller (issue #621). Windows domain members follow the domain hierarchy."
+    },
     "accounts": {
       "description": "Accounts TrueNorth sets on the range's machines at deploy (ADR 0012 §12, ADR 0013 §3). The API also checks that each machine is a node id or name, or an asset role, of this template and that a username appears once per machine (control-plane/api/app/range_credentials/accounts.py).",
       "type": [
@@ -148,6 +152,15 @@
               "null"
             ],
             "maxLength": 500
+          },
+          "groups": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_-]{0,31}$"
+            },
+            "description": "Linux machines only: supplementary groups the account is added to at deploy (cloud-init). A role: user account may not be in a privileged group (sudo, root, docker, ...)."
           }
         },
         "oneOf": [

@@ -31,6 +31,7 @@ from worker import pfsense_config, range_alloc, render, vlan_pool
 from worker.provisioners import template_copies as tc
 from worker.provisioners import vsphere_api as mod
 from worker.provisioners import vsphere_domain_join as join_mod
+from worker.provisioners import vsphere_domain_setup as setup_mod
 from worker.provisioners import vsphere_guest as guest_mod
 from worker.provisioners import vsphere_infra as infra
 from worker.provisioners import vsphere_macs as macs_mod
@@ -1939,6 +1940,70 @@ class TestDomainMembers:
         assert ws01["status"] == "skipped" and f"domain controller {R8}-dc01 is not ready (ad-ds failed)" in ws01["detail"]
         assert any(e.startswith(f"VM {R8}-ws01: domain join of corp.range.local skipped") for e in result.errors)
         assert ("software", f"{R8}-ws01") in [e[:2] for e in events]  # its software still installs
+
+    def test_the_domain_is_set_up_after_the_dc_and_before_any_join_then_the_dc_follows_its_host(
+            self, flow, vc, monkeypatch):
+        """#621: domain users, time, DNS logging and lockout once the forest is up, before members
+        join; then VMware Tools' periodic time sync on the DC only."""
+        prov, template, events, _ = flow
+
+        def setup(session_for, plan, deadline):
+            events.append(("domain_setup", plan.name, plan.login.password.reveal(), plan.gateway))
+            return setup_mod.outcome(plan, "ok", "set", [], dict.fromkeys(setup_mod.SETTING_BITS, "ok"))
+
+        monkeypatch.setattr(setup_mod, "run", setup)
+        result = _run(prov.provision(RANGE_ID, template, {}))
+        assert result.status == "ok", result.errors
+        dc = _vm_out(result, "dc01")
+        dc_password = vc.vms[dc["vm_id"]].guest_password("Administrator")
+        assert [e for e in events if e[0] == "domain_setup"] == [("domain_setup", f"{R8}-dc01", dc_password,
+                                                                  "10.60.201.1")]
+        names = [e[:2] for e in events]
+        assert (names.index(("roles", f"{R8}-dc01")) < names.index(("domain_setup", f"{R8}-dc01"))
+                < min(i for i, e in enumerate(names) if e[0] == "join"))
+        assert dc["domain_setup"]["status"] == "ok" and dc["domain_setup"]["settings"]["host_time_sync"] == "ok"
+        synced = [vm for vm in vc.vms.values() for s in vm.reconfig_specs
+                  if s.tools is not None and s.tools.syncTimeWithHost]
+        assert [vm.name for vm in synced] == [f"{R8}-dc01"]
+        assert "domain_setup" not in _vm_out(result, "ws01")
+        assert dc_password not in json.dumps(result.__dict__, default=str)
+
+    def test_domain_users_are_set_only_when_proven_and_the_rest_is_said(self, flow, vc, monkeypatch):
+        prov, template, events, _ = flow
+        dc_def = next(v for v in template["vms"] if v["node_id"] == "dc01")
+        dc_def["_accounts"] = [
+            guest_mod.RangeAccount("Administrator", guest_mod.Secret("Dc-Admin-Pass-1!"), True),
+            guest_mod.RangeAccount("student", guest_mod.Secret("Student-Pass-2!"), False),
+            guest_mod.RangeAccount("student2", guest_mod.Secret("Student-Pass-3!"), False),
+            guest_mod.RangeAccount("CORP\\nobody", guest_mod.Secret("Nobody-Pass-4!"), False),
+        ]
+        seen: dict = {}
+
+        def setup(session_for, plan, deadline):
+            seen["users"] = [(u.username, u.password.reveal()) for u in plan.users]
+            return setup_mod.outcome(plan, "partial", "user student2 was set but its password does not validate",
+                                     ["student"], dict.fromkeys(setup_mod.SETTING_BITS, "ok"))
+
+        monkeypatch.setattr(setup_mod, "run", setup)
+        result = _run(prov.provision(RANGE_ID, template, {}))
+        assert seen["users"] == [("student", "Student-Pass-2!"), ("student2", "Student-Pass-3!")]
+        dc = _vm_out(result, "dc01")
+        assert dc["accounts_applied"] == ["Administrator", "student"]
+        assert any(w == f"VM {R8}-dc01: account(s) not verified, recorded as not set: student2"
+                   for w in result.warnings)
+        assert any(f"VM {R8}-dc01: declared account(s) not set at deploy" in w and "CORP\\nobody" in w
+                   for w in result.warnings)
+        assert any(w.startswith(f"VM {R8}-dc01: domain setup of corp.range.local partial") for w in result.warnings)
+        dumped = json.dumps(result.__dict__, default=str)
+        assert "Student-Pass-2!" not in dumped and "Student-Pass-3!" not in dumped
+
+    def test_no_domain_setup_when_the_forest_is_not_up(self, flow, monkeypatch):
+        prov, template, events, state = flow
+        state["dc"] = "failed"
+        monkeypatch.setattr(setup_mod, "run", lambda *a, **k: pytest.fail("ran on a DC that is not up"))
+        result = _run(prov.provision(RANGE_ID, template, {}))
+        setup = _vm_out(result, "dc01")["domain_setup"]
+        assert setup["status"] == "skipped" and "the forest is not up (ad-ds failed)" in setup["detail"]
 
     def test_no_budget_left_skips_the_join_as_an_error(self, flow, monkeypatch):
         prov, template, events, _ = flow

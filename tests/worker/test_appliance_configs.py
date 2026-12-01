@@ -142,7 +142,9 @@ class TestOpnsenseConfig:
         assert root.findtext("unbound/enable") == "1"
         assert root.findtext("interfaces/wan/ipaddr") == "10.30.32.101"
         assert root.findtext("nat/outbound/mode") == "automatic"
-        assert [r.findtext("log") for r in root.find("filter") if r.find("log") is not None] == ["1"]
+        # OPNsense's flag form ("1") on every logged rule: the catch-all block and the template's rules.
+        assert {r.findtext("log") for r in root.find("filter") if r.find("log") is not None} == {"1"}
+        assert root.find("unbound/custom_options") is None  # a pfSense field; the quiet WAN rule covers it
 
     def test_the_pfsense_config_is_unchanged(self):
         vm, rng = _soc_router("pfsense")

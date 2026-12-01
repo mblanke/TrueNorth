@@ -121,11 +121,18 @@ class RangeAccount:
     username: str
     password: Secret = field(repr=False)
     admin: bool = False
+    groups: tuple[str, ...] = ()  # Linux supplementary groups (the template's ``groups``)
 
 
 WINDOWS_ADMIN = "administrator"
 # What cloud-init (useradd) accepts as a Linux login name.
 POSIX_USERNAME = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
+# A group name groupadd accepts, and the groups no role: user account is put in (root in all
+# but name). The API refuses both in a template (app/range_credentials/accounts.py); the
+# worker drops them again rather than trust the stored template.
+POSIX_GROUP = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+PRIVILEGED_GROUPS = frozenset({"root", "sudo", "wheel", "admin", "docker", "lxd", "disk", "shadow", "kmem",
+                               "libvirt", "kvm", "sys", "staff"})
 
 
 def windows_credentials(password: str | None = None) -> GuestCredentials:
@@ -163,6 +170,13 @@ def image_users() -> frozenset[str]:
     return IMAGE_DEFAULT_USERS | {build_user()}
 
 
+def account_groups(acct: RangeAccount) -> list[str]:
+    """The supplementary groups ``acct`` gets: valid names only, and no ``PRIVILEGED_GROUPS``
+    for an account that is not an admin."""
+    return [g for g in dict.fromkeys(acct.groups or ())
+            if POSIX_GROUP.match(str(g)) and (acct.admin or g not in PRIVILEGED_GROUPS)]
+
+
 def account_users(accounts: list[RangeAccount]) -> tuple[list[dict], list[str]]:
     """cloud-config ``users`` entries for a Linux VM's accounts, and the names skipped
     because Linux does not accept them. Persistent (unlike the install user); an admin gets
@@ -170,7 +184,9 @@ def account_users(accounts: list[RangeAccount]) -> tuple[list[dict], list[str]]:
     users and the build user), which keeps the sudo its image gives it. Always a
     SHA-512-crypt hash, never plain text. For a user the image already has (the build user)
     cloud-init sets the password and does not create it again: that is how the build user's
-    template password is replaced at deploy (ADR 0013 §3)."""
+    template password is replaced at deploy (ADR 0013 §3). ``groups`` (``account_groups``):
+    cloud-init adds the account to each, creating a group the image does not have yet (the
+    ``wireshark`` group, before tshark is installed; the ``capture_group`` step keeps it)."""
     users, skipped = [], []
     own = image_users()
     for acct in accounts:
@@ -181,6 +197,8 @@ def account_users(accounts: list[RangeAccount]) -> tuple[list[dict], list[str]]:
                       "lock_passwd": False, "hashed_passwd": _sha512_crypt(acct.password.reveal())}
         if acct.admin and acct.username not in own:
             user["sudo"] = "ALL=(ALL:ALL) ALL"
+        if groups := account_groups(acct):
+            user["groups"] = ", ".join(groups)
         users.append(user)
     return users, skipped
 
@@ -265,8 +283,35 @@ def _sudo(shell: str) -> tuple[str, str]:
     return "/usr/bin/sudo", "-n /bin/sh -c " + shlex.quote(f"{{ {shell} ; }} >>{INSTALL_LOG} 2>&1")
 
 
+# Root steps a catalogue entry may name (``linux.post``), run once after its install; never a
+# command from the catalogue itself. ``capture_group``: dumpcap and tcpdump (where installed)
+# owned root:wireshark, mode 0750 (a dpkg statoverride, so upgrades keep it), with
+# cap_net_raw,cap_net_admin: a ``wireshark`` group member captures without sudo (#621).
+_CAPTURE_BINARIES = ("/usr/bin/dumpcap", "/usr/bin/tcpdump", "/usr/sbin/tcpdump")
+LINUX_POST_STEPS: dict[str, str] = {
+    "capture_group": (
+        "getent group wireshark >/dev/null || groupadd --system wireshark; rc=0; "
+        f"for b in {' '.join(_CAPTURE_BINARIES)}; do "
+        '[ -f "$b" ] && [ ! -L "$b" ] || continue; '
+        'dpkg-statoverride --list "$b" >/dev/null || dpkg-statoverride --update --add root wireshark 0750 "$b" '
+        "|| rc=1; "
+        'setcap cap_net_raw,cap_net_admin=eip "$b" || rc=1; '
+        "done; exit $rc"
+    ),
+}
+# The sshd drop-ins cloud-init writes (``ssh_pwauth``: 50-cloud-init.conf, 0600) hold no
+# secret; readable, a Student can see the SSH server's settings as sshd_config already shows
+# them (issue #621).
+SSHD_DROPINS_READABLE = GuestCommand(
+    "sshd-config-readable", "/usr/bin/sudo",
+    "-n /bin/sh -c " + shlex.quote("for f in /etc/ssh/sshd_config.d/*.conf; do [ -f \"$f\" ] && chmod 0644 \"$f\"; "
+                                   "done; exit 0"),
+    step=True)
+
+
 def linux_commands(specs: list[InstallSpec], proxy: str) -> list[GuestCommand]:
-    """Wait for cloud-init, refresh apt, then one install per catalogue entry, through the depot proxy."""
+    """Wait for cloud-init, refresh apt, then one install per catalogue entry, through the
+    depot proxy, then the ``post`` steps the installed entries name (``LINUX_POST_STEPS``), once each."""
     out = [GuestCommand("cloud-init", *_sudo("cloud-init status --wait || true"), step=True)]
     p = shlex.quote(proxy)
     if any(s.manager == "apt" for s in specs):
@@ -281,6 +326,10 @@ def linux_commands(specs: list[InstallSpec], proxy: str) -> list[GuestCommand]:
             cmd = (f"{apt} -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "
                    f"install --no-install-recommends {pkgs}")
         out.append(GuestCommand(spec.name, *_sudo(cmd)))
+    # After every install, so a step sees each package that names it (tshark and tcpdump).
+    for step in dict.fromkeys(s for spec in specs for s in spec.post):
+        if step in LINUX_POST_STEPS:
+            out.append(GuestCommand(f"post:{step}", *_sudo(LINUX_POST_STEPS[step])))  # reported as a package
     return out
 
 

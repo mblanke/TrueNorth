@@ -40,8 +40,15 @@ POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 EXIT_REBOOT = 3010  # Windows: success, restart required
 REBOOT_GRACE = 120  # seconds to see VMware Tools drop after a reboot request
 
+# The hardware clock (vSphere keeps it in UTC) is read as UTC from the next boot on; Windows
+# otherwise reads it as local time, and a range in Eastern ran 5 h ahead in UTC (#621). The
+# reboot after the features or the forest promotion applies it (vsphere_domain_setup.py).
+RTC_UTC = ("New-ItemProperty -Force -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation' "
+           "-Name RealTimeIsUniversal -PropertyType DWord -Value 1 | Out-Null")
+
 # Grows C: into any space a larger virtual disk added, then installs the features.
 FEATURE_SCRIPT = """$ErrorActionPreference = 'Stop'
+""" + RTC_UTC.replace("{", "{{").replace("}", "}}") + """
 $max = (Get-PartitionSupportedSize -DriveLetter C).SizeMax
 if ((Get-Partition -DriveLetter C).Size -lt $max) {{ Resize-Partition -DriveLetter C -Size $max }}
 $r = Install-WindowsFeature -Name {features} -IncludeManagementTools

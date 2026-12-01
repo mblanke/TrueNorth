@@ -531,6 +531,17 @@ def netplan(nics: list[dict], macs: list[str], dns: list[str] | None = None,
     return {"version": 2, "ethernets": ethernets}
 
 
+def timesyncd_config(vm_def: dict) -> dict | None:
+    """cloud-config ``ntp`` for an Ubuntu or Debian VM with ``ntp_servers`` (render.py, the
+    template's ``time_source``): systemd-timesyncd, which those images carry, so first boot
+    installs nothing (it has no depot proxy yet). Other images keep their own time setup."""
+    servers = [str(s) for s in vm_def.get("ntp_servers") or [] if str(s).strip()]
+    os_name = str(vm_def.get("os") or vm_def.get("template_name") or "").lower()
+    if not servers or not os_name.startswith(("ubuntu", "debian")):
+        return None
+    return {"enabled": True, "ntp_client": "systemd-timesyncd", "servers": servers}
+
+
 def linux_guestinfo(vm_def: dict, macs: list[str], install_user: dict | None = None,
                     range_users: list[dict] | None = None, login: dict | None = None) -> list:
     """extraConfig for cloud-init's VMware datasource: hostname and static IPs.
@@ -551,6 +562,8 @@ def linux_guestinfo(vm_def: dict, macs: list[str], install_user: dict | None = N
     # ``cloud_config``: more cloud-config from the worker for this VM (gs-core: its service
     # account, bootstrap script and first-boot command; worker/greyspace_host.py).
     extra = {**(login or {}), **dict(vm_def.get("cloud_config") or {})}
+    if ntp := timesyncd_config(vm_def):
+        extra.setdefault("ntp", ntp)
     users = [u for u in [install_user, *(range_users or []), *extra.pop("users", [])] if u]
     if users:
         userdata += yaml.safe_dump({"users": ["default", *users]}, sort_keys=False)

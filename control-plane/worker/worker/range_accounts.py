@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from dataclasses import replace
 
 from . import db_ops
 from .provisioners.vsphere_guest import RangeAccount, Secret
@@ -48,6 +49,24 @@ def load(session: Session, range_id: str) -> dict[str, list[RangeAccount]]:
     return out
 
 
+def declared_groups(template: dict) -> dict[tuple[str, str], tuple[str, ...]]:
+    """(node id, username case-folded) -> the ``groups`` the template declares for that account.
+    Groups are not stored with the sealed rows; the template the build renders carries them.
+    ``machine`` may be a node's id or its name, as the API accepts."""
+    names: dict[str, str] = {}
+    for node in template.get("nodes") or []:
+        if isinstance(node, dict) and node.get("id") not in (None, ""):
+            names.setdefault(str(node.get("name") or node["id"]), str(node["id"]))
+            names[str(node["id"])] = str(node["id"])
+    out: dict[tuple[str, str], tuple[str, ...]] = {}
+    for item in template.get("accounts") or []:
+        if not isinstance(item, dict) or not isinstance(item.get("groups"), list):
+            continue
+        machine = names.get(str(item.get("machine")), str(item.get("machine")))
+        out[(machine, str(item.get("username") or "").casefold())] = tuple(str(g) for g in item["groups"])
+    return out
+
+
 def node_of(vm: dict, range_id: str) -> str:
     """The template node id a built VM is (its ``node_id``, else its name without the range prefix)."""
     return str(vm.get("node_id") or str(vm.get("name") or "").removeprefix(f"{range_id[:8]}-"))
@@ -62,6 +81,10 @@ def attach(template: dict, session: Session, range_id: str) -> dict:
     if not isinstance(vms, list) or not vms:
         return template
     declared = load(session, range_id)
+    groups = declared_groups(template)
+    if groups:
+        declared = {node: [replace(a, groups=groups.get((node, a.username.casefold()), ())) for a in accts]
+                    for node, accts in declared.items()}
     copies = []
     matched: set[str] = set()
     for vm in vms:
