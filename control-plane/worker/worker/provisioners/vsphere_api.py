@@ -3143,7 +3143,10 @@ class VsphereAPIProvisioner(BaseProvisioner):
             "guest_ips": ready["guest_ips"],
             "ip_verified": ready["ip_verified"],
             "nics": [
-                {"network": ref["name"], "ip": nic.get("ip", ""), "mac": nic.get("mac", "")}
+                # ``monitor``: a sensor's capture NIC on a port-mirror network (range_isolation:
+                # a network where every NIC is one, none addressed, is not a security zone).
+                {"network": ref["name"], "ip": nic.get("ip", ""), "mac": nic.get("mac", ""),
+                 **({"monitor": True} if nic.get("monitor") else {})}
                 for nic, ref in zip(vm_def["nics"], vm_def["_refs"], strict=True)
             ],
             "host": host.name if host else "",

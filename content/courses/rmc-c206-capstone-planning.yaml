@@ -329,9 +329,9 @@ modules:
     - hosts: [sql01, sql02]
       action: Record the replication relationship between sql01 and sql02 and what happens to each service if
         one host is lost for a day.
-    - hosts: [fw01]
-      action: Record the fw01 rules that tie the segments together and the ot-isolation rule that denies OT
-        traffic toward the corporate LAN, noting which paths the plan depends on.
+    - hosts: [fw01, ot-fw01]
+      action: Record the fw01 rules that tie the segments together and, on ot-fw01, the ot-isolation rule that
+        denies OT traffic toward the corporate LAN, noting which paths the plan depends on.
     - hosts: [jump01]
       action: Write the risk register, giving each entry an observed weakness citation, a fallback sized to the
         remaining time and a measurable trigger, then judge which risk fires first.

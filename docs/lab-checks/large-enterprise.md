@@ -76,6 +76,15 @@ Stale metadata: `resource_totals.total_vms: 54` (`template.yaml:592`) does not m
 (cores, memory, disk) are OBSERVED as written but not independently recomputed — treat them as
 UNKNOWN until a build measures them.
 
+*Update 2026-11-30:* seven isolation probe VMs (`tn-probe-<zone>`) make it 57, and `arc01`
+is `probe: true`; `resource_totals` now sums the node specs (57 VMs, 149 cores,
+382 GB, 7574 GB). See the template's "Isolation probes" comment. *Update 2026-12-01:*
+`ot-fw01` has a second NIC on corporate_lan (10.50.101.254, NATed, its only way out): out
+of the OT cell pass only DNS to ot-fw01 itself and the software depot; nothing routes in, so steps
+that reach OT hosts from jump01 still cannot work (needs a transit network, issue #235).
+No other firewall rule changed: the isolation check asks each zone's own gateway resolver
+for DNS.
+
 ## 2. Networks and addressing
 
 All OBSERVED at `template.yaml:13-99` unless cited otherwise.

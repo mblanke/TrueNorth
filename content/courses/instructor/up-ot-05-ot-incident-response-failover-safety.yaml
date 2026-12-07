@@ -113,13 +113,15 @@ lab_setup:
   setup: Range on the large-enterprise template at baseline. Confirm siem01, ids01 and syslog01 are
     reachable from jump01 and that the monitoring-mirror feed from the OT zone to ids01 is active.
     The values Students should find are that the siem01 and syslog01 searches for OT segment sources
-    come back empty, because the isolated cell has no routed path to the monitoring VLAN, and that the
-    ids01 mirror feed is active. No OT host is touched in this lab.
+    come back empty, because ot-fw01 default-denies OT traffic toward the monitoring VLAN (its only way
+    out is a NATed link on corporate_lan carrying TrueNorth's software depot traffic, platform plumbing,
+    not a business flow), and that the ids01 mirror feed is active. No OT host is touched in this lab.
 - module: 2
   setup: Range at baseline. Confirm Students can read (not change) the rules on ot-fw01 and fw01, and
     that hmi01 can write to historian01 so the write path is observable. fw01 has no interface or rule
-    toward the OT cell (the corporate-to-OT transit is not built, tracker issue 235), and that absence
-    is the expected Student finding, so no corporate-to-OT rule should be created before class. Freeze rule
+    toward the OT cell (nothing routes into it; ot-fw01's NATed link on corporate_lan carries only
+    TrueNorth's software depot traffic out, platform plumbing), and that absence is the expected Student
+    finding, so no corporate-to-OT rule should be created before class. Freeze rule
     changes for the exercise window.
 - module: 3
   setup: Range at baseline. Confirm eng-ws01 holds the programming view for plc01 and that hmi02

@@ -12,7 +12,9 @@ service *names* only, so every port is UNKNOWN.
 ## 1. Nodes
 
 All values OBSERVED from `content/ranges/cloud-security/template.yaml` (node blocks,
-lines 62–271). 16 nodes; `vm_count: 16` (template.yaml:11).
+lines 62–271). 16 nodes; `vm_count: 16` (template.yaml:11). *Update 2026-11-30:* five
+isolation probe VMs (`tn-probe-<zone>`, one per VLAN: no services, staff-only) make it 21;
+this checklist's tables below predate them.
 
 | id | OS | role | IP | VLAN | services declared |
 |---|---|---|---|---|---|
@@ -176,7 +178,8 @@ also lists cloud-security at **20 VMs** (content/catalogue/range_network_spec.md
 the totals block appears to have been carried from that earlier spec while the node list
 shrank to 16. **INFERRED:** capacity planning on site should use the per-node specs, not
 the `resource_totals` block or the catalogue row. This is a template-file defect, not
-something this checklist can fix.
+something this checklist can fix. *Update 2026-11-30:* fixed: `resource_totals` now sums the
+node specs (21 VMs with the five isolation probes).
 
 ## 8. Open items (UNKNOWN, need a live range or template owner)
 

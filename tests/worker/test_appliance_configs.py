@@ -52,6 +52,15 @@ class TestVyosConfig:
         rules = rng["template"]["network"]["firewall_rules"] if rules is None else rules
         return vy.build_config(vm, networks=rng["networks"], rules=rules, depot_host=depot_host, hostname="fw01"), vm
 
+    def test_an_upstream_nic_is_pfsense_only_and_says_so(self):
+        """pfsense_config's upstream mode (owner decision 2026-12-01) has no VyOS twin: a VyOS
+        router given one fails closed and the build warns instead of failing silently."""
+        vm, rng = _soc_router("vyos", wan=False)
+        vm["nics"][0]["upstream"] = True
+        cfg = vy.build_config(vm, networks=rng["networks"], rules=[], depot_host="10.30.32.10", hostname="r")
+        assert any("upstream NIC" in n and "pfSense/OPNsense only" in n for n in cfg.notes)
+        assert not [c for c in cfg.commands if "nat source" in c or "route 0.0.0.0/0" in c]
+
     def test_interfaces_route_and_nat_follow_the_uplink(self):
         cfg, vm = self._cfg()
         cmds = cfg.commands

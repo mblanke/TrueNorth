@@ -2,13 +2,13 @@ id: soc-training
 name: SOC Analyst Training Environment
 version: "1.0"
 description: |
-  A dedicated SOC analyst training environment with 25 VMs providing attacker
+  A dedicated SOC analyst training environment with 27 VMs providing attacker
   infrastructure, a realistic victim network, a full SOC toolset (SIEM,
   Velociraptor, TheHive/Cortex, MISP), and network monitoring (Security Onion,
   Zeek, Suricata). Designed for blue-team analyst skill development.
 author: TrueNorth Range
 difficulty: intermediate
-vm_count: 23  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
+vm_count: 27  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
 
 network:
   vlans:
@@ -86,6 +86,8 @@ nodes:
     os: ubuntu-2404
     vlan: attacker_infra
     ip: "10.60.200.30"
+    # This zone's isolation probe (see "Isolation probes" below).
+    probe: true
     specs: { cores: 2, memory_mb: 2048, disk_gb: 100 }
     services: [sftp, http_fileserver, dns_exfil_listener]
 
@@ -295,11 +297,66 @@ nodes:
       - vlan: management
         ip: "10.60.204.1"
 
+  # Isolation probes (range certification S4, ADR 0013 §4). A build must finish in about
+  # 50 minutes and a range with AD roles spends about 31 of them there, so the build's own
+  # isolation probes usually run out of time; isolation is certified by a staff re-probe
+  # after the build (the range's Certification card, "Probe again"), which counts only when
+  # every zone is measured from a `probe: true` node whose accounts are all staff-only.
+  # An existing host serves only if it is single-homed, its accounts are all staff-only
+  # and no course step names it (a course may hand Students its admin login);
+  # attacker_infra uses staging01; every other zone gets its own probe;
+  # each tn-probe-<zone> VM is minimal: one staff login, no services, the zone's .240, and
+  # labelled TrueNorth infrastructure, out of scope (its one tag, truenorth-infrastructure,
+  # is one no scenario targets; guest hostname tn-probe-<zone> with - for _).
+  - id: tn-probe-victim_network
+    name: TrueNorth Isolation Probe (victim_network)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: victim_network
+    ip: "10.60.201.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-soc_tools
+    name: TrueNorth Isolation Probe (soc_tools)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: soc_tools
+    ip: "10.60.202.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-network_monitoring
+    name: TrueNorth Isolation Probe (network_monitoring)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: network_monitoring
+    ip: "10.60.203.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-management
+    name: TrueNorth Isolation Probe (management)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: management
+    ip: "10.60.204.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
 resource_totals:
-  total_vms: 25
-  total_cores: 76
-  total_memory_gb: 192
-  total_disk_gb: 3920
+  total_vms: 27
+  total_cores: 73
+  total_memory_gb: 161
+  total_disk_gb: 4048
 
 # Accounts TrueNorth sets at deploy (ADR 0012 §12). Passwords are generated once per range
 # and shown, sealed at rest, on the range's Credentials panel and staff-only wiki page.
@@ -353,3 +410,8 @@ accounts:
   - { machine: jump01, username: analyst, generate: true, role: user, student_visible: true,
       notes: "The way in: SSH or Guacamole on the jump host" }
   - { machine: log-agg01, username: ubuntu, generate: true, role: admin, student_visible: false }
+  # The isolation probes' login (staff only: a re-probe from them may certify isolation).
+  - { machine: tn-probe-victim_network, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-soc_tools, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-network_monitoring, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-management, username: ubuntu, generate: true, role: admin, student_visible: false }

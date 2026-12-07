@@ -288,13 +288,17 @@ def test_issue_235_stopgaps_are_still_in_place():
     ot = next(v for v in le["network"]["vlans"] if v["name"] == "ot_scada")
     assert ot.get("isolated") is True
     otfw = next(n for n in le["nodes"] if n["id"] == "ot-fw01")
-    assert not otfw.get("interfaces")
+    # Owner decision 2026-12-01: ot-fw01's only way out is a NATed upstream NIC on
+    # corporate_lan (pfsense_config "upstream"), not a routed transit network: nothing
+    # routes into the cell, so it stays isolated.
+    assert otfw.get("interfaces") == [{"vlan": "corporate_lan", "ip": "10.50.101.254", "upstream": True},
+                                      {"vlan": "ot_scada", "ip": "10.50.104.1"}]
     findings = check(le)
     assert not [f for f in findings if "ot_scada" in f]
     # Without the flag the gap is a finding again: the enclave is a declared choice.
     del ot["isolated"]
-    assert "network ot_scada is not routed to the rest of the range (mark it isolated: true if intended)" \
-        in check(le)
+    # (ot-fw01 now links it to corporate_lan, so the finding is that the edge has no NIC there.)
+    assert "edge fw01 has no NIC on ot_scada" in check(le)
 
     rvb = _load("red-vs-blue")
     for fw in ("fw01", "fw02"):

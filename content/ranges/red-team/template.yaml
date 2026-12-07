@@ -2,14 +2,14 @@ id: red-team
 name: Red Team Operations Environment
 version: "1.0"
 description: |
-  A red team operations environment with 30 VMs featuring a full target
+  A red team operations environment with 33 VMs featuring a full target
   organization (Active Directory, web applications, database tier), attacker
   infrastructure (Kali, Cobalt Strike teamserver, redirectors), and pivot
   networks (VPN concentrator, jump hosts). Built for offensive security
   training and adversary simulation exercises.
 author: TrueNorth Range
 difficulty: advanced
-vm_count: 28  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
+vm_count: 33  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
 
 network:
   vlans:
@@ -397,8 +397,85 @@ nodes:
       - vlan: pivot_network
         ip: "10.70.4.1"
 
+  # Isolation probes (range certification S4, ADR 0013 §4). A build must finish in about
+  # 50 minutes and a range with AD roles spends about 31 of them there, so the build's own
+  # isolation probes usually run out of time; isolation is certified by a staff re-probe
+  # after the build (the range's Certification card, "Probe again"), which counts only when
+  # every zone is measured from a `probe: true` node whose accounts are all staff-only.
+  # An existing host serves only if it is single-homed, its accounts are all staff-only
+  # and no course step names it (a course may hand Students its admin login);
+  # Students attack every target zone and operate attacker_infra and pivot_network,
+  # so every zone gets its own probe;
+  # each tn-probe-<zone> VM is minimal: one staff login, no services, the zone's .240, and
+  # labelled TrueNorth infrastructure, out of scope (its one tag, truenorth-infrastructure,
+  # is one no scenario targets; guest hostname tn-probe-<zone> with - for _).
+  - id: tn-probe-target_corp
+    name: TrueNorth Isolation Probe (target_corp)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: target_corp
+    ip: "10.70.0.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-target_dmz
+    name: TrueNorth Isolation Probe (target_dmz)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: target_dmz
+    ip: "10.70.1.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-target_db
+    name: TrueNorth Isolation Probe (target_db)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: target_db
+    ip: "10.70.2.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-attacker_infra
+    name: TrueNorth Isolation Probe (attacker_infra)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: attacker_infra
+    ip: "10.70.3.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-pivot_network
+    name: TrueNorth Isolation Probe (pivot_network)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: pivot_network
+    ip: "10.70.4.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
 resource_totals:
-  total_vms: 30
+  total_vms: 33
   total_cores: 72
-  total_memory_gb: 178
-  total_disk_gb: 2160
+  total_memory_gb: 154
+  total_disk_gb: 2280
+
+# Accounts TrueNorth sets at deploy (ADR 0012 §12); every machine not listed keeps its
+# implicit staff login (the built-in Administrator, the Linux build user). Declared here:
+# the isolation probes' login, staff only, so a re-probe from them may certify isolation.
+accounts:
+  - { machine: tn-probe-target_corp, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-target_dmz, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-target_db, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-attacker_infra, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-pivot_network, username: ubuntu, generate: true, role: admin, student_visible: false }

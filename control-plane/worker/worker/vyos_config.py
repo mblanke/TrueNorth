@@ -133,6 +133,9 @@ def build_config(
         raise VyosConfigError(f"router {vm_def.get('name')!r} has a zone NIC without an address")
     name = (hostname or str(vm_def.get("node_id") or vm_def.get("name") or "vyos"))[:63]
     notes: list[str] = []
+    if any(n.get("upstream") for n in vm_def.get("nics") or []):  # pfsense_config only (owner decision 2026-12-01)
+        notes.append("an upstream NIC (a NATed way out through another zone) is pfSense/OPNsense only: "
+                     "this router gets no default route or NAT, so its zones stay cut off")
     cmds = [f"set system host-name {_q(name)}", f"set system domain-name {_q(domain)}"]
     for i in ifaces:
         cmds.append(f"set interfaces ethernet {i.ifname} address {_q(f'{i.ip}/{i.prefix}')}")

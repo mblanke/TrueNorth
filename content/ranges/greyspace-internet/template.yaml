@@ -60,6 +60,51 @@ nodes:
     ip: "10.40.110.11"
     specs: { cores: 2, memory_mb: 4096, disk_gb: 60 }
 
+  # Isolation probes (range certification S4, ADR 0013 §4). A build must finish in about
+  # 50 minutes and a range with AD roles spends about 31 of them there, so the build's own
+  # isolation probes usually run out of time; isolation is certified by a staff re-probe
+  # after the build (the range's Certification card, "Probe again"), which counts only when
+  # every zone is measured from a `probe: true` node whose accounts are all staff-only.
+  # An existing host serves only if it is single-homed, its accounts are all staff-only
+  # and no course step names it (a course may hand Students its admin login);
+  # no host here qualifies, so every zone gets its own probe
+  # (greyspace also holds gs-core, which TrueNorth adds outside the template);
+  # each tn-probe-<zone> VM is minimal: one staff login, no services, the zone's .240, and
+  # labelled TrueNorth infrastructure, out of scope (its one tag, truenorth-infrastructure,
+  # is one no scenario targets; guest hostname tn-probe-<zone> with - for _).
+  - id: tn-probe-corporate
+    name: TrueNorth Isolation Probe (corporate)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: corporate
+    ip: "10.40.110.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-servers
+    name: TrueNorth Isolation Probe (servers)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: servers
+    ip: "10.40.120.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-greyspace
+    name: TrueNorth Isolation Probe (greyspace)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: greyspace
+    ip: "100.64.190.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
 greyspace:
   version: 1
   corpus_tier: t0
@@ -68,3 +113,11 @@ greyspace:
   threat_infra: true
   trust_ca: true
   network: greyspace
+
+# Accounts TrueNorth sets at deploy (ADR 0012 §12); every machine not listed keeps its
+# implicit staff login (the built-in Administrator, the Linux build user). Declared here:
+# the isolation probes' login, staff only, so a re-probe from them may certify isolation.
+accounts:
+  - { machine: tn-probe-corporate, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-servers, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-greyspace, username: ubuntu, generate: true, role: admin, student_visible: false }

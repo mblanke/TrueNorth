@@ -322,6 +322,8 @@ modules:
     isolation as an assessor would. Evidence: the result of connection attempts from jump01 toward hosts
     in the OT VLAN; the fw01 and ot-fw01 rules that mention the OT VLAN; the way the monitoring mirror
     delivers traffic copies to ids01; one legitimate transfer path into the OT segment and what bounds it.
+    ot-fw01 default-denies OT traffic; its one way out, a NATed link on the corporate LAN that carries only
+    TrueNorth's software depot traffic, is range platform plumbing and outside the assessment.
     Pass: each connection attempt recorded with its result; every rule that touches the OT VLAN recorded
     with its action; the isolation marked confirmed, partial or absent with the rule cited; one proposed
     controlled conduit for monitoring or transfer, with its stated scope.
@@ -338,8 +340,9 @@ modules:
       action: Check ids01 for the traffic it sees from the OT VLAN through the monitoring mirror and record
         which OT hosts appear.
     - hosts: [jump01]
-      action: Record that no network path carries vendor updates into the OT segment, and write the manual
-        transfer path instead, with each boundary it crosses.
+      action: Record that ot-fw01's only outward path is TrueNorth's software depot link (platform plumbing,
+        not a vendor-update path), so no network path carries vendor updates into the OT segment, and write
+        the manual transfer path instead, with each boundary it crosses.
     - hosts: [jump01]
       action: Mark the air-gap claim confirmed, partial or absent, citing the rule or test result that
         decides it.
@@ -379,8 +382,9 @@ modules:
       - C) Because vendors require signed records for each transfer made
       - D) Because every path into the segment counts as a conduit
       answer: D
-    - question: From jump01, connections to every host in the OT VLAN time out, and no rule admits the OT VLAN
-        outward. What verdict does the evidence support?
+    - question: From jump01, connections to every host in the OT VLAN time out, and the OT firewall admits
+        nothing outward except the range platform's own software depot link. What verdict does the evidence
+        support?
       options:
       - A) The segment is unreachable and therefore unassessable
       - B) Network isolation holds, but transfer paths need review

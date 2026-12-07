@@ -5,12 +5,13 @@ version: "1.0"
 description: |
   A small enterprise: a jump host on management, one domain controller on the server
   network and three Windows workstations on the user network, routed by one pfSense
-  firewall that is also the range's edge. The default range for ransomware-lite,
+  firewall that is also the range's edge, plus one small staff-only isolation probe VM
+  per network. The default range for ransomware-lite,
   apt-breach, insider-threat and supply-chain, which find its hosts by tag (user, srv,
   mgmt), by hostname (dc-01, ws-01, ws-02) and by address (dc-01 at 10.0.2.10).
 author: TrueNorth Range
 difficulty: beginner
-vm_count: 6  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
+vm_count: 9  # = the VMs the nodes build (tests/contracts/test_template_vm_count.py)
 
 # Addresses match the standalone runner's mock range (scenario-engine/runner/run.py) and
 # the scenarios written against it; tests/contracts/test_small_enterprise_scenarios.py
@@ -123,6 +124,50 @@ nodes:
       - vlan: user
         ip: "10.0.3.1"
 
+  # Isolation probes (range certification S4, ADR 0013 §4). A build must finish in about
+  # 50 minutes and a range with AD roles spends about 31 of them there, so the build's own
+  # isolation probes usually run out of time; isolation is certified by a staff re-probe
+  # after the build (the range's Certification card, "Probe again"), which counts only when
+  # every zone is measured from a `probe: true` node whose accounts are all staff-only.
+  # An existing host serves only if it is single-homed, its accounts are all staff-only
+  # and no course step names it (a course may hand Students its admin login);
+  # no host here qualifies, so every zone gets its own probe;
+  # each tn-probe-<zone> VM is minimal: one staff login, no services, the zone's .240, and
+  # labelled TrueNorth infrastructure, out of scope (its one tag, truenorth-infrastructure,
+  # is one no scenario targets; guest hostname tn-probe-<zone> with - for _).
+  - id: tn-probe-mgmt
+    name: TrueNorth Isolation Probe (mgmt)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: mgmt
+    ip: "10.0.1.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-srv
+    name: TrueNorth Isolation Probe (srv)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: srv
+    ip: "10.0.2.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
+  - id: tn-probe-user
+    name: TrueNorth Isolation Probe (user)
+    role: probe
+    description: "TrueNorth isolation probe, out of scope: not part of any exercise"
+    tags: [truenorth-infrastructure]
+    os: ubuntu-2404
+    vlan: user
+    ip: "10.0.3.240"
+    probe: true
+    specs: { cores: 1, memory_mb: 1024, disk_gb: 32 }
+
 policies:
   egress: restricted
   east_west: allowed_by_vlan
@@ -140,3 +185,7 @@ accounts:
   - { machine: jump-box, username: ubuntu, generate: true, role: admin, student_visible: false }
   - { machine: jump-box, username: analyst, generate: true, role: user, student_visible: true,
       notes: "The way in: SSH on the jump host" }
+  # The isolation probes' login (staff only: a re-probe from them may certify isolation).
+  - { machine: tn-probe-mgmt, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-srv, username: ubuntu, generate: true, role: admin, student_visible: false }
+  - { machine: tn-probe-user, username: ubuntu, generate: true, role: admin, student_visible: false }
