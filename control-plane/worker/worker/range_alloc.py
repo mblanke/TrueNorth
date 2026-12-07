@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import re
 import zlib
 from datetime import UTC, datetime, timedelta
 
@@ -92,7 +93,14 @@ def lock_key(domain: str, kind: str) -> int:
 
 
 def reserve_values(
-    db, range_id: str, *, domain: str, kind: str, pool: list[str], holders: list[str], prune: bool = False,
+    db,
+    range_id: str,
+    *,
+    domain: str,
+    kind: str,
+    pool: list[str],
+    holders: list[str],
+    prune: bool = False,
     excluded: frozenset[str] = frozenset(),
 ) -> dict[str, str]:
     """{holder: value} for every holder, reserving the lowest free pool values as needed.
@@ -162,8 +170,13 @@ def record_external(db, usage, now: datetime | None = None) -> dict[str, str]:
         if v not in held:
             want.setdefault(v, f"{prefix}{name} (orphaned TrueNorth port group)")
     if clash := sorted(set(usage.foreign) & held, key=lambda v: (len(v), v)):
-        logger.warning("[alloc] %s %s held by a range is also used outside TrueNorth on %s: %s", usage.kind,
-                       ", ".join(clash), usage.source, ", ".join(usage.foreign[v] for v in clash))
+        logger.warning(
+            "[alloc] %s %s held by a range is also used outside TrueNorth on %s: %s",
+            usage.kind,
+            ", ".join(clash),
+            usage.source,
+            ", ".join(usage.foreign[v] for v in clash),
+        )
     want = {v: h for v, h in want.items() if v not in held}
     now = now or datetime.now(UTC)
     read_at = getattr(usage, "read_at", None)
@@ -174,8 +187,9 @@ def record_external(db, usage, now: datetime | None = None) -> dict[str, str]:
         db_ops.drop_reservation_ids(db, [r.id for r in ours if r.value not in want], seen_before=read_at)
     db_ops.touch_reservation_ids(db, [r.id for r in ours if r.value in want], seen_at)
     present = {r.value for r in db_ops.external_reservations(db, usage.domain, usage.kind)}
-    db_ops.insert_external_reservations(db, usage.domain, usage.kind,
-                                        {v: h for v, h in want.items() if v not in present}, seen_at)
+    db_ops.insert_external_reservations(
+        db, usage.domain, usage.kind, {v: h for v, h in want.items() if v not in present}, seen_at
+    )
     return want
 
 
@@ -224,7 +238,13 @@ def reserve_for_build(session, range_id: str, provisioner, template: dict) -> di
                 if (seen.domain, seen.kind) == (need.domain, need.kind):
                     record_external(db, seen)
             got = reserve_values(
-                db, range_id, domain=need.domain, kind=need.kind, pool=need.pool, holders=need.holders, prune=True,
+                db,
+                range_id,
+                domain=need.domain,
+                kind=need.kind,
+                pool=need.pool,
+                holders=need.holders,
+                prune=True,
                 excluded=frozenset(getattr(need, "excluded", ()) or ()),
             )
             allocations[need.key] = got[need.holders[0]] if need.single else got
@@ -264,11 +284,24 @@ def release_conflict(db, range_id: str, conflict: dict) -> None:
     freed = db_ops.drop_range_values(db, range_id, domain, "vlan", release)
     db_ops.drop_range_networks(db, range_id, {int(v) for v in release})
     taken = db_ops.taken_reservation_values(db, domain, "vlan")
-    db_ops.insert_external_reservations(db, domain, "vlan", {
-        str(v): f"{EXTERNAL}{source}:{name}" for v, name in (conflict.get("vlans") or {}).items()
-        if str(v) not in taken}, datetime.now(UTC))
-    logger.warning("[alloc] range %s: VLAN collision on %s (%s); released %d reservation(s)", range_id, source,
-                   ", ".join(f"{v}: {n}" for v, n in (conflict.get("vlans") or {}).items()), freed)
+    db_ops.insert_external_reservations(
+        db,
+        domain,
+        "vlan",
+        {
+            str(v): f"{EXTERNAL}{source}:{name}"
+            for v, name in (conflict.get("vlans") or {}).items()
+            if str(v) not in taken
+        },
+        datetime.now(UTC),
+    )
+    logger.warning(
+        "[alloc] range %s: VLAN collision on %s (%s); released %d reservation(s)",
+        range_id,
+        source,
+        ", ".join(f"{v}: {n}" for v, n in (conflict.get("vlans") or {}).items()),
+        freed,
+    )
 
 
 def release_after_destroy(session, range_id: str) -> int:
@@ -281,8 +314,12 @@ def release_after_destroy(session, range_id: str) -> int:
         with session() as db:
             return db_ops.release_destroyed_range(db, range_id)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[destroy] range %s: reservations not released now (%s); the next reservation in "
-                       "their domain reclaims them", range_id, exc)
+        logger.warning(
+            "[destroy] range %s: reservations not released now (%s); the next reservation in "
+            "their domain reclaims them",
+            range_id,
+            exc,
+        )
         return 0
 
 
@@ -309,33 +346,69 @@ def unbuilt_vm_errors(result) -> list[str]:
     that failed to clone. Other errors (a software install on a built VM, a missing noise
     network, a mirror port) leave the range usable and are not counted."""
     built = {str(v.get(k)) for v in (result.vms or []) if isinstance(v, dict) for k in ("name", "vm_id")}
-    return [e for e in (getattr(result, "errors", None) or [])
-            if e.startswith("VM ") and e[3:].split(":", 1)[0] not in built]
+    return [
+        e
+        for e in (getattr(result, "errors", None) or [])
+        if e.startswith("VM ") and e[3:].split(":", 1)[0] not in built
+    ]
+
+
+# The ``VM <name>: role <id> <status> (<detail>)`` errors of provisioners/vsphere_roles.errors
+# that fail a build: ``failed``, and ``skipped`` because the role could not be run at all
+# (provisioners/vsphere_api._install_roles: no guest login, the time budget spent). A role
+# ``skipped`` by design (an extra DC of a domain, a role image not built) leaves a usable
+# range, and product setups (Exchange, SharePoint, MECM) report warnings, not these errors.
+_FAILED_ROLE = re.compile(
+    r"^VM [^:]+: role \S+ (failed \(|skipped \((no guest login for this VM|the provision time budget .* is spent)\))"
+)
+
+
+def blocking_failures(result) -> list[str]:
+    """What fails a build whose VMs were all built and are up (issue #610, owner decision
+    2026-11-30): a Windows role that failed or could not run (``ad-ds``: no domain), and a
+    domain join that did not end ``ok`` (``vms[].ad_join``, PR #609's shape). Each is
+    already redacted where it was made (the provisioner's ``_redact``)."""
+    out = [e for e in (getattr(result, "errors", None) or []) if _FAILED_ROLE.match(e)]
+    for vm in result.vms or []:
+        join = vm.get("ad_join") if isinstance(vm, dict) else None
+        if isinstance(join, dict) and join.get("status") != "ok":
+            out.append(
+                f"VM {vm.get('name')}: domain join of {join.get('domain') or 'the range domain'} "
+                f"{join.get('status') or 'failed'}: {join.get('detail') or ''}".rstrip(": ")
+            )
+    return out
 
 
 def build_outcome(result) -> tuple[str, str | None]:
     """The state a finished (not ``failed``) build records, and its error: ``ready``, or
     ``failed`` when a VM was built but is not ready (``result.not_ready``; vSphere: its
-    planned guest address never showed in VMware Tools, vsphere_readiness.py).
+    planned guest address never showed in VMware Tools, vsphere_readiness.py, or its golden
+    template's password still logs in, vsphere_credcheck.py), when a VM failed to clone, or
+    when a role failed or a domain join did not end ok (``blocking_failures``, #610).
 
     Not ``ready`` with the plan's addresses on show (2026-10-20). Recorded as ``failed``
     with the built output, not raised: a retry would clone the same VMs again, and the
-    recorded VMs are what destroy, and the API's "destroy it first" check, work from.
+    recorded VMs are what destroy, and the API's "destroy it first" check, work from. The
+    VMs are kept (no rollback) so the helpdesk can investigate or repair them; the API
+    opens a ticket for the failed deployment (app/range_build_tickets.py).
 
     Range certification S4: with RANGE_ISOLATION_CHECK=enforce, a ready build whose
     isolation verdict is not ``isolated`` (``result.isolation``, range_isolation.py) is
     ``failed`` the same way. In ``warn`` (the default) the verdict is only recorded."""
     names = list(getattr(result, "not_ready", None) or [])
     unbuilt = unbuilt_vm_errors(result)
+    failures = blocking_failures(result)
     if unbuilt and not names:
         # A VM that failed to clone is in ``errors`` but in neither ``vms`` nor ``not_ready``;
         # recorded ``ready`` it left a part-built range that Students could be given
         # (audit #443). Recorded failed with what was built, like the not-ready case.
-        return "failed", f"Build incomplete ({len(result.vms)} VM(s) built): " + "; ".join(unbuilt)
+        return "failed", f"Build incomplete ({len(result.vms)} VM(s) built): " + "; ".join([*unbuilt, *failures])
+    if not names and failures:
+        return "failed", f"{len(failures)} role or domain-join failure(s): " + "; ".join(failures)
     if not names:
         from .range_isolation import blocking
 
         error = blocking(getattr(result, "isolation", None))
         return ("failed", error) if error else ("ready", None)
     reasons = [e for e in result.errors if any(e.startswith(f"VM {n}:") for n in names)] or names
-    return "failed", f"{len(names)} VM(s) built but not ready: " + "; ".join([*reasons, *unbuilt])
+    return "failed", f"{len(names)} VM(s) built but not ready: " + "; ".join([*reasons, *unbuilt, *failures])

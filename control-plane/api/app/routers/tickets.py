@@ -354,6 +354,9 @@ def _names(db: Session, user: CurrentUser, ids: set) -> dict[uuid.UUID, str]:
     names = {r.id: r.display_name for r in rows}
     # The caller may have no users row (AUTH_DISABLED dev identity); name them anyway.
     names.setdefault(uuid.UUID(user.id), user.display_name)
+    from ..range_build_tickets import SYSTEM_ACTOR, SYSTEM_NAME  # a ticket TrueNorth opened (#610)
+
+    names.setdefault(SYSTEM_ACTOR, SYSTEM_NAME)
     return names
 
 
@@ -366,7 +369,11 @@ def _ticket(db: Session, ticket_id: uuid.UUID, user: CurrentUser) -> Ticket:
 
 
 def _default_queue(db: Session, user: CurrentUser) -> SupportQueue:
-    tid = tenant_uuid(user)
+    return default_queue_for(db, tenant_uuid(user))
+
+
+def default_queue_for(db: Session, tid: uuid.UUID) -> SupportQueue:
+    """Tenant ``tid``'s default queue, created on first use (also app/range_build_tickets.py)."""
     # The first filings in a new tenant race to create the queue; queue them (Postgres).
     _tenant_lock(db, f"queue:{tid}")
     q = (
@@ -1145,7 +1152,11 @@ def list_activity(
     t = _ticket(db, ticket_id, user)
     rows = (
         db.query(TicketActivity)
-        .filter(TicketActivity.ticket_id == t.id, TicketActivity.tenant_id == t.tenant_id)
+        .filter(
+            TicketActivity.ticket_id == t.id,
+            TicketActivity.tenant_id == t.tenant_id,
+            TicketActivity.field != "range_build_seen",  # bookkeeping of app/range_build_tickets.py
+        )
         .order_by(TicketActivity.created_at)
         .all()
     )
