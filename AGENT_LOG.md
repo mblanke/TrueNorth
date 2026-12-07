@@ -533,3 +533,16 @@
 - Not run on hardware. Owner decided labs: a failed Student lab is torn down AND gets a ticket (keyed on
   the session). Open: "the range" across a rebuild = same name and template; warn-mode template password.
 - Next: owner review of the PR; merge only on the owner's word.
+
+## 2026-12-07 (Mac) — Windows ping (#622) rebased on main after #618/#619/#620
+
+- #618 (isolation probes, gateway-resolver DNS check, mirror-only exclusion, OT conduit,
+  OT course texts) is merged. #622 rebased on main: only the runbook checklist conflicted
+  (both items kept); main's #609/#618/#620 behaviour unchanged.
+- #622: range Windows VMs answer ICMPv4 echo (one echo-only inbound rule: build login,
+  client run-once backstop, late-Sysprep reconcile). Not run on hardware.
+- Noted, not touched: main's AGENT_LOG.md carries four stray "||||||| parent of" lines
+  from earlier rebases (around lines 471-523).
+- Next, on site: rebuild small-enterprise, ping ws-01..03 from the jump host; press
+  "Probe again" and check "as measured from" names tn-probe-mgmt/srv/user.
+
