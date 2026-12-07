@@ -233,8 +233,9 @@ def resolve(services, family: str, os_name: str, catalogue: Catalogue) -> tuple[
             if pkgs:
                 post = block.get("post") or []
                 post = [post] if isinstance(post, str) else post
-                specs.append(InstallSpec(canonical, manager, tuple(str(p) for p in pkgs),
-                                         post=tuple(str(p) for p in post)))
+                specs.append(
+                    InstallSpec(canonical, manager, tuple(str(p) for p in pkgs), post=tuple(str(p) for p in post))
+                )
                 continue
             warnings.append(f"software {raw!r} has no {manager} install in the catalogue; skipped")
             continue
