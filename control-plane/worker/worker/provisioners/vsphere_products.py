@@ -804,6 +804,9 @@ def prepare(session_for: Callable[[guest.GuestCredentials], object], p: SetupPla
         if code == 5:  # a status file already there: an earlier build started the setup
             logger.info("role setup on %s: already started by an earlier build", p.name)
             return None
+        if clock := vsphere_roles.utc_clock(session, deadline, reboot_fn):  # in step with the DC (#621)
+            logger.warning("role setup on %s: %s; joining anyway", p.name, clock)
+            p.notes.append(f"{clock}; joined anyway")
         logger.info("role setup on %s: staged %s; joining %s", p.name, p.image, p.domain)
         uploaded = True
         session.upload(JOIN_SECRET, p.domain_password.reveal().encode("utf-8"), deadline)

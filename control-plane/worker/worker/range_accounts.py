@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from dataclasses import replace
 
 from . import db_ops
 from .provisioners.vsphere_guest import RangeAccount, Secret
@@ -41,10 +42,40 @@ def load(session: Session, range_id: str) -> dict[str, list[RangeAccount]]:
     """Machine (node id) -> its accounts."""
     with session() as db:
         rows = db_ops.range_accounts(db, range_id)
+        try:  # which are Students' (ADR 0022 §6: only those are ever made lockable)
+            visible = db_ops.range_account_visibility(db, range_id)
+        except Exception:  # noqa: BLE001 — unknown: treated as staff, so nothing is made lockable
+            logger.warning("range %s: account visibility not read; no account is made lockable", range_id)
+            visible = {}
     out: dict[str, list[RangeAccount]] = {}
     for machine, username, password, role in rows:
         if password:
-            out.setdefault(str(machine), []).append(RangeAccount(username, Secret(password), role == "admin"))
+            out.setdefault(str(machine), []).append(
+                RangeAccount(
+                    username,
+                    Secret(password),
+                    role == "admin",
+                    student_visible=visible.get((str(machine), str(username))) is True,
+                )
+            )
+    return out
+
+
+def declared_groups(template: dict) -> dict[tuple[str, str], tuple[str, ...]]:
+    """(node id, username case-folded) -> the ``groups`` the template declares for that account.
+    Groups are not stored with the sealed rows; the template the build renders carries them.
+    ``machine`` may be a node's id or its name, as the API accepts."""
+    names: dict[str, str] = {}
+    for node in template.get("nodes") or []:
+        if isinstance(node, dict) and node.get("id") not in (None, ""):
+            names.setdefault(str(node.get("name") or node["id"]), str(node["id"]))
+            names[str(node["id"])] = str(node["id"])
+    out: dict[tuple[str, str], tuple[str, ...]] = {}
+    for item in template.get("accounts") or []:
+        if not isinstance(item, dict) or not isinstance(item.get("groups"), list):
+            continue
+        machine = names.get(str(item.get("machine")), str(item.get("machine")))
+        out[(machine, str(item.get("username") or "").casefold())] = tuple(str(g) for g in item["groups"])
     return out
 
 
@@ -62,6 +93,12 @@ def attach(template: dict, session: Session, range_id: str) -> dict:
     if not isinstance(vms, list) or not vms:
         return template
     declared = load(session, range_id)
+    groups = declared_groups(template)
+    if groups:
+        declared = {
+            node: [replace(a, groups=groups.get((node, a.username.casefold()), ())) for a in accts]
+            for node, accts in declared.items()
+        }
     copies = []
     matched: set[str] = set()
     for vm in vms:

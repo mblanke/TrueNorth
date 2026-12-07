@@ -214,10 +214,12 @@ class TestGuestinfoScrub:
         web = vc.vms[_vm_out(result, "web01")["vm_id"]]
         assert "users" not in _userdata(web), "range account credential material persists in VM extraConfig"
         steps = [s for s in vc.guest_ops.started if s[0] == f"{R8}-web01"]
-        assert [s[1] for s in steps] == ["tn-install"] * 3  # wait for cloud-init, check, clean up
+        # wait for cloud-init, sshd drop-ins readable (#621), check, clean up
+        assert [s[1] for s in steps] == ["tn-install"] * 4
         assert "cloud-init status --wait" in steps[0][3]
-        assert (steps[1][2], steps[1][3]) == ("/usr/bin/getent", "passwd ubuntu")
-        assert "userdel" in steps[2][3]
+        assert "chmod 0644" in steps[1][3] and "/etc/ssh/sshd_config.d/" in steps[1][3]
+        assert (steps[2][2], steps[2][3]) == ("/usr/bin/getent", "passwd ubuntu")
+        assert "userdel" in steps[3][3]
         assert _vm_out(result, "web01")["accounts_applied"] == ["ubuntu"]
 
     def test_only_accounts_that_exist_are_reported_applied(self, vc):

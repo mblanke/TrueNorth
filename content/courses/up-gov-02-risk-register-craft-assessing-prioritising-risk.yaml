@@ -40,7 +40,7 @@ modules:
   lab: >-
     Lab: On the small-enterprise range, collect the facts that anchor a likelihood and impact
     scale: which rules on fw-01 allow traffic between networks, what password policy dc-01
-    enforces, and whether a workstation reaches dc-01. Draft a three-band impact scale with one
+    enforces on your domain account, and whether a workstation reaches dc-01. Draft a three-band impact scale with one
     anchor example per band, each naming a host on this range. Evidence: the fw-01 rule names
     and source networks; the minimum password length and lockout threshold from dc-01; the
     reachability result from ws-01 to dc-01; three anchor examples, one per impact band. Pass:
@@ -56,8 +56,8 @@ modules:
       action: From jump-box, list the rules on fw-01 in order and record each rule name with the
         source network it allows traffic from.
     - hosts: [jump-box, dc-01]
-      action: From jump-box, query dc-01 for the domain password policy and record the minimum
-        password length and the lockout threshold.
+      action: From jump-box, query dc-01 for the password policy that applies to your domain account,
+        bound to dc-01 over LDAP as your domain account (the msDS-ResultantPSO attribute of your account names the policy; read its values), and record the minimum password length and the lockout threshold.
     - hosts: [ws-01, dc-01]
       action: From ws-01, resolve the name of dc-01 and open one sign-in session to it, and record
         the evidence that both worked.
@@ -226,7 +226,8 @@ modules:
   - Attaching the evidence source and its date to the entry.
   lab: >-
     Lab: Collect three facts from the small-enterprise range - the fw-01 rule that allows every
-    service from the management network, the password policy dc-01 enforces, and whether the
+    service from the management network, the password policy dc-01 enforces on your domain account,
+    and whether the
     default deny on fw-01 holds from ws-01 - and turn each into a risk statement with cause,
     event and consequence. Evidence: the rule name and source network; the minimum password
     length and lockout threshold; the connection result from ws-01 to the unlisted service on
@@ -242,8 +243,8 @@ modules:
       action: From jump-box, list the rules on fw-01 and record the name and source network of the
         rule that allows every service from the management network.
     - hosts: [jump-box, dc-01]
-      action: From jump-box, query dc-01 for the domain password policy and record the minimum
-        password length and the lockout threshold.
+      action: From jump-box, query dc-01 for the password policy that applies to your domain account,
+        bound to dc-01 over LDAP as your domain account (the msDS-ResultantPSO attribute of your account names the policy; read its values), and record the minimum password length and the lockout threshold.
     - hosts: [ws-01, dc-01]
       action: From ws-01, attempt one connection to a service on dc-01 that no fw-01 rule lists
         and record whether the default deny blocks it.
@@ -333,8 +334,8 @@ modules:
       action: From jump-box, list the rules on fw-01 and confirm the management-network rule is
         still present; record the rule name and the date of the check.
     - hosts: [jump-box, dc-01]
-      action: From jump-box, query dc-01 for the domain password policy and record the current
-        lockout threshold.
+      action: From jump-box, query dc-01 for the password policy that applies to your domain account,
+        bound to dc-01 over LDAP as your domain account (the msDS-ResultantPSO attribute of your account names the policy; read its values), and record the current lockout threshold.
     - hosts: [jump-box]
       action: Assign a likelihood band and an impact band to each risk statement from the earlier
         labs, citing the range fact that anchors each band.
@@ -424,7 +425,7 @@ modules:
       action: From jump-box, list the rules on fw-01 and mark every register entry that names a
         rule as current, stale or wrong, with the observation beside it.
     - hosts: [jump-box, dc-01]
-      action: From jump-box, re-read the domain password policy on dc-01 and mark the password
+      action: From jump-box, re-read the password policy dc-01 applies to your domain account and mark the password
         entries current, stale or wrong against the observed values.
     - hosts: [ws-01, dc-01]
       action: From ws-01, repeat the connection test behind the default-deny entry and record
@@ -515,8 +516,8 @@ modules:
       action: From jump-box, list the rules on fw-01 and record the rule that allows every service
         from the management network, the residual risk this lab accepts.
     - hosts: [jump-box, dc-01]
-      action: From jump-box, record the current domain password policy from dc-01 as the
-        compensating-control evidence for the acceptance.
+      action: From jump-box, record the current password policy dc-01 applies to your domain account
+        (the Students' lockout policy) as the compensating-control evidence for the acceptance.
     - hosts: [jump-box]
       action: Draft an acceptance for the management-network risk naming the accepted level, the
         compensating controls observed, the approver role and an expiry date.
@@ -543,7 +544,7 @@ modules:
       - D) Nothing forces the organisation to look at the risk again, so the acceptance outlives
           its conditions
       answer: D
-    - question: The compensating control behind an acceptance is the domain password policy.
+    - question: The compensating control behind an acceptance is the account lockout policy.
         Which event voids the acceptance first?
       options:
       - A) A new workstation joins the user network of the range

@@ -17,8 +17,11 @@ Administrator (the Sysprep password, ``_guest``), with the product join's own st
 (vsphere_products): lock ``C:\\TrueNorth\\deploy`` down to Administrators and SYSTEM, deliver
 the DC's Administrator password into it by VMware guest **file transfer**, point the DNS
 servers of every up adapter at the DC, wait for its ``_ldap._tcp.dc._msdcs`` record,
-``Add-Computer`` (the join reads, then deletes, the password file), reboot. Then, in a
-separate command after the reboot, check ``Win32_ComputerSystem.PartOfDomain`` for that
+``Add-Computer`` (the join reads, then deletes, the password file), reboot. Before the join,
+``vsphere_roles.utc_clock``: the hardware clock is read as UTC (a reboot first when the clock
+is off the worker's, so the member joins in step with the DC), and the clock follows the
+domain hierarchy; a clock that stays off is noted in the outcome, never a failed join (#621).
+Then, in a separate command after the reboot, check ``Win32_ComputerSystem.PartOfDomain`` for that
 domain and the computer's secure channel to the DC. Then the VM's own software.
 
 Outcome: ``vms[].ad_join`` = {status, detail, domain, dc}; ok | failed | skipped. Anything
@@ -231,6 +234,8 @@ def join(
         if result != "ok":
             why = products.JOIN_CODES.get(code, f"could not create {products.STATE_DIR} ({result}, exit {code})")
             return outcome(p, "failed", why)
+        clock = vsphere_roles.utc_clock(session, deadline, reboot_fn)
+        clock = f"; {clock}" if clock else ""
         logger.info("domain join: %s joining %s (DC %s)", p.name, p.domain, p.dc_name)
         uploaded = True
         session.upload(products.JOIN_SECRET, p.domain_password.reveal().encode("utf-8"), deadline)
@@ -254,4 +259,4 @@ def join(
         if uploaded:
             products._cleanup(session, deadline)
         return outcome(p, "failed", f"guest operations: {products._err(exc)}")
-    return outcome(p, "ok", f"joined {p.domain} (domain controller {p.dc_name})")
+    return outcome(p, "ok", f"joined {p.domain} (domain controller {p.dc_name}){clock}")

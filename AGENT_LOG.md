@@ -468,68 +468,38 @@
   - joined members lose non-AD DNS (no forwarder on the DC);
   - the on-site Windows 11 checklist is in runbook §7.4.
 - Next: at the office, build medium-enterprise and run the runbook §7.4 checks.
-||||||| parent of 01b0cb42 (docs: 2026-11-30 afternoon log entry: real ranges, VLANs fixed, why none certify yet)
 
-## 2026-11-30 (afternoon) — on site: real ranges, why none certify yet, VLANs fixed (Mac, wired)
+## 2026-12-01 (Mac) — small-enterprise range fixes for #621 (branch fix/621-small-enterprise-range)
 
-- Released and installed: rc24 (usage and cost) and rc25 (guide re-read, #574; course order
-  on the progress page, #572). rc25 is on the work host with the range uplink to the depot on
-  (owner approved). Range VLAN pool narrowed to 100-156 (work inventory and the host).
-- Site range templates were stale (6 of 8 from 2026-10-14); updated by hand (#573).
-- Real builds on the hardware, first timings: Linux-only 5-VM range about 5 min; small and
-  medium enterprise about 51 min, of which about 31 min is the AD role; teardown 30 s.
-- No range certifies yet. Causes, with evidence, on the site wiki ("Work site: open issues for
-  range builds (2026-11-30)") and in issues #573, #576, #577:
-  - AD forest promotion completes but the build times out and never reboots (fix PR in
-    progress); Windows 11 built-in Administrator disabled after Sysprep; Windows members never
-    joined to the domain (fix PR in progress);
-  - isolation probes get no time in a long build, and no template marks `probe: true` nodes;
-  - Security Onion image has no cloud-init (#576); software catalogue gaps.
-- Fixed on site: range VLANs did not cross between ESXi hosts. UniFi carries only VLANs that
-  exist as networks: created VLAN-only networks 100-156 (the gateway caps networks at 64).
-- VIGILANT MAPLE (Medium Enterprise) repaired by hand and running on one host: DC promoted
-  (one reboot), member server and both workstations joined. Wiki page "VIGILANT MAPLE: Active
-  Directory repair (2026-11-30)".
-- In progress: a small-enterprise build on rc25 with the uplink; install-procedure docs PR;
-  AD and Windows-join worker PRs.
-- Next: land the worker fixes, add staff-only probe nodes to the templates, rebuild, certify,
-  then run the course labs (runner and brief kept on the host in ~tnadmin/prove).
-||||||| parent of 4d464130 (fix(catalogue): account for every template services name; php, dovecot; reasons for the rest)
+- Items 1-3 and 5-9 of #621 (item 4, Windows ping, is the probe-node PR). PR opened, not merged.
+  Not run on hardware.
+- New: `worker/provisioners/vsphere_domain_setup.py` (domain users from accounts declared on the
+  forest-root DC, w32tm reliable + LocalClockDispersion 0, DNS query/Analytical logging, forwarder
+  to a pfSense gateway, lockout 5/15/15 as a PSO on the TrueNorth Students group, ADR 0022 §6); `accounts[].groups`
+  (Linux, API + schema + cloud-init); catalogue `post: [capture_group]`; node `time_source: true`
+  (timesyncd, pfSense ntpd); pfSense logs template rules, unbound `local-zone "." static`, quiet
+  block of its own DNS; members reboot before the join when their clock is off the host's
+  (RealTimeIsUniversal); Student consoles for a proven domain user go to the joined workstations.
+- small-enterprise template: `student`, `student2` domain users on dc-01, analyst groups,
+  jump-box tools, 3268/3269, dc-01 `time_source: true`. Site templates are not reloaded (#573): paste
+  the template on TN-MGMT01 by hand; re-run the depot prefetch for the new apt packages.
+- Open / site checks: runbook §7.5. ADR 0022 generic Student login: follow-up PR (credential
+  service, wiki, record-my-password, no Student rotation); console change awaits owner approval.
+  Not done: a read-only Student login on fw-01, a WinRM/PowerShell client on jump-box.
+- Overlaps: #615 (catalogue, vsphere_api), #617 (pfsense_config), #618 (template), #620
+  (vsphere_roles, vsphere_api, vsphere_guest).
 
-## 2026-11-30 (evening) — software catalogue gaps from the range builds (Mac)
+## 2026-12-01 evening (Mac) — PR #623 after the owner's decisions (ADR 0022, PR #624)
 
-- Branch `fix/software-catalogue-gaps` off github/main; PR open, not merged.
-- `active_directory`, `dfs` (and every other Windows Server role name on a Windows Server
-  node) are now left to the role step, silently. `php` (php-fpm, php-cli) and `dovecot`
-  (dovecot-imapd, dovecot-pop3d) are catalogue entries. `opensearch`, `filebeat` and ~100
-  other names are in a new `not_installed` list whose warning gives the reason.
-- New contract test: every `services` name in a shipped template is accounted for.
-- On site: a depot prefetch window must cache php-fpm, php-cli, dovecot-imapd, dovecot-pop3d
-  before deploying medium/large-enterprise, red-team, red-vs-blue, soc-training; until then
-  those installs fail and the range is partial.
-- Next: the SIEM node (OpenSearch + log shippers) needs its own image or deploy-time setup;
-  not started.
-||||||| parent of 299715be (fix(provisioning): see a forest promotion through when it takes the guest login)
+- Lockout moved out of the Default Domain Policy: a fine-grained password policy on the group
+  `TrueNorth Students` (Student-visible `role: user` domain users only; the group may read it).
+  Administrators and staff accounts can never lock. Courses that read the default domain
+  policy see 0 and need rewording to the Student's resultant policy (owner question on #623).
+- ADR 0022's generic Student login (credential service, wiki, record-my-password, no Student
+  rotation) is a follow-up PR; #623 keeps generated passwords until then. How one generic
+  login covers `student` and `student2` is an open owner question.
+- Owner answers (later the same evening): consoles approved; course steps in C102, C105, C203,
+  up-cti-03 (C557), up-gov-02 (C502) reworded to read the Student's own policy. up-ir-05 has the
+  same steps and was not listed: ask the owner.
+- Next: the follow-up PR for ADR 0022; site checks in runbook §7.5.
 
-## 2026-12-01 — forest promotion loses the guest login (Mac, agent worktree)
-
-- Branch `fix/vsphere-forest-auth-lost`, PR opened, not merged. `Install-ADDSForest` converts the
-  local SAM; guest ops then fail with "vix error codes = (1, 0)" until a reboot, so ad-ds timed out
-  on every DC (site, 2026-11-30). Now: a 600 s streak of login faults is taken as that, the guest is
-  rebooted, and ad-ds is ok only when DomainRole is 4 or 5. A settle window cut short by the budget
-  fails ad-ds without a reboot.
-- Not run on hardware. On site: time from the login drop to dcpromo.log completion (sizes
-  `FOREST_AUTH_LOST_SETTLE`), and whether `runtime.bootTime` moves on a guest restart.
-||||||| parent of 941f7aaa (fix(ranges): tenant-scoped lookups in the build-ticket pass; AGENT_LOG (#610))
-
-## 2026-11-30 (evening) — #610: a failed range build ends failed and opens a ticket (Mac)
-
-- Branch `fix/610-failed-build-ticket` off github/main. Worker: a role that failed (or could not
-  run: no guest login, budget spent) or a domain join not `ok` now fails the build, VMs kept
-  (`range_alloc.blocking_failures`). API: `app/range_build_tickets.py` opens one ticket per failed
-  deployment from the periodic range-operation pass (not inside `reconcile`: lock order).
-- Tests: `tests/api/test_range_build_tickets.py`, `..._postgres.py` (ran against a scratch
-  Postgres 16 container), `tests/worker/test_build_outcome_blocking_610.py`.
-- Not run on hardware. Owner decided labs: a failed Student lab is torn down AND gets a ticket (keyed on
-  the session). Open: "the range" across a rebuild = same name and template; warn-mode template password.
-- Next: owner review of the PR; merge only on the owner's word.

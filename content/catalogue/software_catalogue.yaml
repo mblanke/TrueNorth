@@ -13,7 +13,7 @@
 #   <name>:
 #     aliases: [other, spellings]
 #     windows: {choco: <chocolatey id>, version: "<optional pinned version>"}
-#     linux:   {apt: [packages], dnf: [packages]}
+#     linux:   {apt: [packages], dnf: [packages], post: [named step]}
 #     offline: true | false
 # An entry without a block for the VM's OS family is skipped with a warning.
 #
@@ -22,6 +22,11 @@
 # windows_roles.py; on a Windows Server node the role step installs it, so the software
 # step skips it silently), or a `not_installed` name with its reason.
 # tests/contracts/test_template_services_resolve.py fails on any other name.
+#
+# `post` names fixed root steps the worker runs after the Linux install
+# (vsphere_guest.LINUX_POST_STEPS); never a shell command. `capture_group`: dumpcap and
+# tcpdump owned by the `wireshark` group, mode 0750, with cap_net_raw,cap_net_admin, so an
+# account declared with `groups: [wireshark]` captures without sudo (issue #621).
 #
 # `offline` is about the Windows (Chocolatey) install: true when the package installs
 # with no internet, i.e. its .nupkg embeds the vendor installer (checked by
@@ -257,7 +262,7 @@ software:
   wireshark:
     windows: {choco: wireshark}  # capture also needs Npcap OEM (not silent-installable free)
     offline: true  # embedded; its vcredist140 dependency is content/choco
-    linux: {apt: [wireshark, tshark], dnf: [wireshark-cli]}
+    linux: {apt: [wireshark, tshark, libcap2-bin], dnf: [wireshark-cli], post: [capture_group]}
   sysinternals:
     windows: {choco: sysinternals}
     offline: true  # content/choco
@@ -314,8 +319,25 @@ software:
     aliases: [php-fpm]
     linux: {apt: [php-fpm, php-cli], dnf: [php-fpm, php-cli]}
   tcpdump:
-    linux: {apt: [tcpdump], dnf: [tcpdump]}
+    linux: {apt: [tcpdump, libcap2-bin], dnf: [tcpdump], post: [capture_group]}
   samba:
     linux: {apt: [samba], dnf: [samba]}
   haproxy:
     linux: {apt: [haproxy], dnf: [haproxy]}
+
+  # --- Linux analyst tools for a jump host (issue #621; all in the Ubuntu archive) ------
+  tshark:
+    linux: {apt: [tshark, libcap2-bin], dnf: [wireshark-cli], post: [capture_group]}
+  ldap-utils:
+    aliases: [ldapsearch, openldap-clients]
+    linux: {apt: [ldap-utils], dnf: [openldap-clients]}
+  smbclient:
+    linux: {apt: [smbclient], dnf: [samba-client]}
+  samba-common-bin:
+    aliases: [rpcclient]
+    linux: {apt: [samba-common-bin], dnf: [samba-common-tools]}
+  traceroute:
+    linux: {apt: [traceroute], dnf: [traceroute]}
+  pyflakes:
+    aliases: [pyflakes3, python-linter]
+    linux: {apt: [pyflakes3], dnf: [python3-pyflakes]}

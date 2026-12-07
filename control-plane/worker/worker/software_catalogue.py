@@ -43,6 +43,8 @@ class InstallSpec:
     # False: the install may need the internet (a Chocolatey wrapper that downloads the
     # vendor installer), so it can fail in a no-egress range. See is_offline().
     offline: bool = True
+    # Linux: named root steps run after the install (``linux.post``; vsphere_guest.LINUX_POST_STEPS).
+    post: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -229,7 +231,10 @@ def resolve(services, family: str, os_name: str, catalogue: Catalogue) -> tuple[
             if isinstance(pkgs, str):
                 pkgs = [pkgs]
             if pkgs:
-                specs.append(InstallSpec(canonical, manager, tuple(str(p) for p in pkgs)))
+                post = block.get("post") or []
+                post = [post] if isinstance(post, str) else post
+                specs.append(InstallSpec(canonical, manager, tuple(str(p) for p in pkgs),
+                                         post=tuple(str(p) for p in post)))
                 continue
             warnings.append(f"software {raw!r} has no {manager} install in the catalogue; skipped")
             continue

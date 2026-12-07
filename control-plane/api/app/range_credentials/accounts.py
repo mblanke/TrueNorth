@@ -11,6 +11,12 @@
         student_visible: false   # handed to Students taking part in the range
         role: admin              # admin | user (default user)
         notes: Domain admin      # optional
+      - machine: jump-box
+        username: analyst
+        generate: true
+        student_visible: true
+        groups: [adm, wireshark] # Linux only: supplementary groups (cloud-init); never a
+                                 # privileged group (PRIVILEGED_GROUPS) on a role: user account
       - machine: ws01
         username: jsmith
         password: "Summer2024!"  # a typed-in password: only with scenario: true
@@ -58,13 +64,21 @@ from .. import safe_yaml
 from . import seal as rc_seal
 
 ROLES = ("admin", "user")
-FIELDS = frozenset({"machine", "username", "password", "generate", "student_visible", "role", "notes", "scenario"})
+FIELDS = frozenset({"machine", "username", "password", "generate", "student_visible", "role", "notes", "scenario",
+                    "groups"})
 MAX_ACCOUNTS = 500
 MAX_PASSWORD = 128
 MAX_NOTES = 500
 # Letters, digits and . _ @ - ; a backslash for DOMAIN\user. No spaces, quotes or colons.
 USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@\\-]{0,103}$")
 REDACTED = "********"
+# ``groups``: what groupadd accepts; at most MAX_GROUPS. A ``role: user`` account may not be
+# put in a group that is root in all but name (issue #621: the jump host's analyst reads the
+# journal and captures packets, never more). The worker checks the same (vsphere_guest).
+GROUP_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+MAX_GROUPS = 16
+PRIVILEGED_GROUPS = frozenset({"root", "sudo", "wheel", "admin", "docker", "lxd", "incus", "incus-admin", "disk",
+                               "shadow", "kmem", "libvirt", "kvm", "sys", "staff"})
 
 # Generated passwords: Windows complexity (three of four classes; we use all four) and
 # symbols that need no quoting in a shell, YAML, Sysprep XML or cloud-config.
@@ -357,6 +371,17 @@ def parse(doc: dict[str, Any] | None, *, tenant_id) -> tuple[list[AccountSpec], 
               and username.casefold() == appliances.get(machine_id, "\0")):
             bad("an appliance's admin login cannot be a scenario account: its password is always generated "
                 "(ADR 0013, issue #248)", "scenario")
+        groups = item.get("groups")
+        if groups is not None:
+            if machine_id is not None and machine_families(doc).get(machine_id) != "linux":
+                bad("groups are for a Linux machine's accounts (cloud-init); this machine is not Linux", "groups")
+            elif (not isinstance(groups, list) or len(groups) > MAX_GROUPS
+                  or not all(isinstance(g, str) and GROUP_RE.match(g) for g in groups)):
+                bad(f"groups must be a list of at most {MAX_GROUPS} group names (lower case letters, digits, _ -)",
+                    "groups")
+            elif role != "admin" and (held := sorted({g for g in groups if g in PRIVILEGED_GROUPS})):
+                bad(f"a role: user account cannot be in {', '.join(held)} (root in all but name); use role: admin",
+                    "groups")
         notes = item.get("notes", "")
         if notes is None:
             notes = ""

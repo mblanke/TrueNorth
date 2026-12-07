@@ -184,6 +184,39 @@ class TestRotateInGuest:
         script = base64.b64decode(s.ran[0].arguments.split()[-1]).decode("utf-16-le")
         assert "SetPassword" in script and "Remove-Item" in script and NEW not in s.ran[0].arguments
 
+    @pytest.mark.parametrize(("validates", "expected"), [(True, ["student"]), (False, [])])
+    def test_a_domain_user_on_a_dc_is_proven_in_the_guest_when_it_may_not_log_on_there(
+            self, monkeypatch, validates, expected):
+        """#621: Domain Users may not log on locally to a DC, so guest operations refuse the login
+        whatever the password. The admin session then checks the new password with
+        ValidateCredentials, read from a file (never the command line), which it deletes."""
+        import base64
+
+        monkeypatch.setattr(FakeSession, "try_login", lambda self: self.creds.username == "Administrator")
+        checks = []
+        run = FakeSession.run
+
+        def run_with_check(self, cmd, deadline):
+            if cmd.label == "rotate-check":
+                checks.append(cmd)
+                return "ok" if validates else "failed", 0 if validates else 1
+            return run(self, cmd, deadline)
+
+        monkeypatch.setattr(FakeSession, "run", run_with_check)
+        s, verified, error, _ = _rotate("windows", "Administrator", "Admin-Pw-4!", [("student", NEW)])
+        assert (verified, error) == (expected, "")
+        (check,) = checks
+        assert NEW not in check.arguments
+        script = base64.b64decode(check.arguments.split()[-1]).decode("utf-16-le")
+        assert "ValidateCredentials('student', $p)" in script and "Remove-Item" in script
+        assert "DomainRole -ge 4" in script
+        assert s.uploads[-1][0].startswith("C:\\Windows\\Temp\\tn-check-") and s.uploads[-1][1] == NEW
+
+    def test_linux_has_no_in_guest_fallback(self, monkeypatch):
+        monkeypatch.setattr(FakeSession, "try_login", lambda self: self.creds.username == "ubuntu")
+        s, verified, _, _ = _rotate("linux", "ubuntu", "Build-Pw-5!", [("analyst", NEW)])
+        assert verified == [] and [c.label for c in s.ran] == ["rotate"]
+
     def test_the_logins_own_password_is_changed_detached_then_verified(self):
         s, verified, error, pws = _rotate("windows", "Administrator", OLD, [("Administrator", NEW)])
         assert s.ran == [] and len(s.detached) == 1 and NEW not in s.detached[0]

@@ -913,3 +913,86 @@ def test_a_real_observer_session_cannot_type_into_a_students_machine(client, wor
             assert ws.receive_bytes() == answered
         ws.send_bytes(key + pointer + bytes([6, 0, 0, 0, 0, 0, 0, 3]) + b"abc" + fbur)
         assert ws.receive_bytes() == fbur
+
+
+# ── A domain account opens the domain's workstations, not its DC (#621) ──────────────────
+def _domain_range(db, ann_range_id, *, joined="ok", users=("student",)) -> Range:
+    """ann's seat rebuilt as a domain: dc carries a Student-visible domain user the build proved
+    (``domain_setup.users``); ws1 joined that domain (``ad_join``)."""
+    rng = db.get(Range, ann_range_id)
+    r8 = str(rng.id)[:8]
+    rng.provisioner_output = json.dumps({"vms": [
+        {"vm_id": "vm-ws1", "name": f"{r8}-ws1", "node_id": "ws1", "status": "running",
+         "ad_join": {"status": joined, "domain": "range.local", "dc": f"{r8}-dc", "client": True}},
+        {"vm_id": "vm-dc", "name": f"{r8}-dc", "node_id": "dc", "status": "running",
+         "domain_setup": {"status": "ok", "domain": "range.local", "users": list(users)}}]})
+    db.query(RangeCredential).filter(RangeCredential.range_id == rng.id, RangeCredential.machine == "ws1").delete()
+    db.add(RangeCredential(tenant_id=rng.tenant_id, range_id=rng.id, machine="dc", username="student",
+                           sealed_password="x", student_visible=True, applied=True))
+    db.flush()
+    return rng
+
+
+def test_a_domain_account_opens_the_domains_workstations_not_the_dc(client, world, db_session):
+    _, ann, _ = _individual(db_session, world)
+    _domain_range(db_session, ann.range_id)
+    act_as(world["ann"])
+    listed = client.get(f"/classes/attending/ranges/{ann.range_id}/consoles")
+    assert listed.status_code == 200, listed.text
+    assert [m["machine"] for m in listed.json()["machines"]] == ["ws1"]
+    assert _console(client, world["ann"], ann.range_id, "dc").status_code == 404
+    assert _console(client, world["ann"], ann.range_id, "ws1").status_code == 200
+
+
+def test_a_domain_account_whose_workstation_did_not_join_opens_nothing(client, world, db_session):
+    _, ann, _ = _individual(db_session, world)
+    _domain_range(db_session, ann.range_id, joined="failed")
+    assert _console(client, world["ann"], ann.range_id, "dc").status_code == 404
+    assert _console(client, world["ann"], ann.range_id, "ws1").status_code == 404
+
+
+def test_an_observer_watches_the_domain_workstations_too(client, world, db_session):
+    evt, ann, _ = _individual(db_session, world)
+    _domain_range(db_session, ann.range_id)
+    r = _live(client, world["observer"], world["cls"], evt)
+    seat = next(s for s in r.json()["students"] if s["range"]["range_id"] == str(ann.range_id))
+    assert {m["machine"]: m["student_machine"] for m in seat["range"]["machines"]} == {"ws1": True, "dc": False}
+
+
+def test_account_machines_rules():
+    """Pure: unproven users stay on their machine (as before); a failed join, another domain and
+    the lab session's own Administrator on the DC are each kept where they belong."""
+    from types import SimpleNamespace
+
+    from app.classes.consoles import account_machines
+
+    rid = uuid.uuid4()
+    r8 = str(rid)[:8]
+
+    def rng(*vms):
+        return SimpleNamespace(id=rid, provisioner_output=json.dumps({"vms": list(vms)}))
+
+    def vm(node, **kw):
+        return {"name": f"{r8}-{node}", "node_id": node, **kw}
+
+    dc = vm("dc", domain_setup={"status": "partial", "domain": "a.local", "users": ["student", "helpdesk"]})
+    dc_b = vm("dcb", domain_setup={"status": "ok", "domain": "b.local", "users": ["student"]})
+    ws1 = vm("ws1", ad_join={"status": "ok", "domain": "a.local", "client": True})
+    ws2 = vm("ws2", ad_join={"status": "failed", "domain": "a.local", "client": True})
+    fs1 = vm("fs1", ad_join={"status": "ok", "domain": "a.local", "client": False})  # a member server
+    ws3 = vm("ws3", ad_join={"status": "ok", "domain": "b.local", "client": True})
+    r = rng(dc, dc_b, ws1, ws2, fs1, ws3)
+    assert account_machines(r, [("dc", "student", "user")]) == {"ws1"}
+    assert account_machines(r, [("dc", "student2", "user")]) == {"dc"}  # not proven: as before
+    assert account_machines(r, [("dc", "helpdesk", "admin")]) == {"dc"}  # a domain admin keeps the DC
+    assert account_machines(r, [("dc", "student", "user"), ("dc", "Administrator", "admin")]) == {"ws1", "dc"}
+    assert account_machines(r, [("dcb", "student", "user")]) == {"ws3"}
+    assert account_machines(rng(), [("dc", "student", "user")]) == {"dc"}  # not built yet
+    assert account_machines(SimpleNamespace(id=rid, provisioner_output="{oops"), [("x", "y", "user")]) == {"x"}
+    # Odd output never raises and never widens: users not a list, a substring, a domain not a string.
+    odd = rng(vm("dc", domain_setup={"domain": "a.local", "users": 5}), ws1)
+    assert account_machines(odd, [("dc", "student", "user")]) == {"dc"}
+    odd = rng(vm("dc", domain_setup={"domain": "a.local", "users": "student"}), ws1)
+    assert account_machines(odd, [("dc", "stud", "user")]) == {"dc"}
+    odd = rng(vm("dc", domain_setup={"domain": ["a.local"], "users": ["student"]}), ws1)
+    assert account_machines(odd, [("dc", "student", "user")]) == {"dc"}

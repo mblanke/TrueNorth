@@ -316,8 +316,8 @@ modules:
     Lab: On the range, audit how the Linux jump-box and the Windows domain store accounts and grant
     elevation, then judge each finding against least privilege. Evidence: the permissions and owner
     of the file that stores password hashes on jump-box; the sudo policy entries that apply to the
-    analyst account; the domain account policy values read from dc-01 (minimum password length,
-    lockout threshold, lockout duration); the members of the local Administrators group on ws-01.
+    analyst account; the values of the password policy that applies to your domain account, read
+    from dc-01 (minimum password length, lockout threshold, lockout duration); the members of the local Administrators group on ws-01.
     Pass: every figure is recorded exactly as the host reports it; each finding is marked "follows
     least privilege" or "does not" with a one-sentence reason; one change is proposed for every
     finding marked "does not".
@@ -333,8 +333,9 @@ modules:
       action: List the sudo policy entries that apply to the analyst account and record every
         command each entry allows and whether it demands a password.
     - hosts: [dc-01]
-      action: From dc-01, read the domain account policy and record the minimum password length,
-        the lockout threshold and the lockout duration.
+      action: From dc-01, read the password policy that applies to your domain account (Get-ADUserResultantPasswordPolicy with your account
+        name; it is the fine-grained TrueNorth Students lockout policy, not the domain default, which shows threshold 0) and record the minimum password length, the lockout threshold and the
+        lockout duration.
     - hosts: [ws-01]
       action: On ws-01, with the account your instructor assigned, list the members of the local
         Administrators group and record each name.

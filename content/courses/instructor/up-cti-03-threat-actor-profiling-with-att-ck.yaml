@@ -117,9 +117,12 @@ lab_setup:
     available from jump-box. Remind Students the addresses they record are today's range
     addresses, since the lab asks which form survives a change of address.
 - module: 4
-  setup: Revert the range. Confirm the domain password policy is readable from jump-box over the network
-    (mgmt-to-all permits jump-box to reach dc-01; no Student signs in to dc-01 directly) and that the lockout
-    behaviour Students will trigger from ws-03 matches the baseline values recorded before class; warn
+  setup: Revert the range. Confirm the password policy that applies to the Students' domain accounts (the
+    fine-grained TrueNorth Students lockout policy; the TrueNorth Students group may read it) is readable from
+    jump-box over LDAP as a Student account (mgmt-to-all permits jump-box to reach dc-01; no Student signs in
+    to dc-01 directly), and that the lockout behaviour Students will trigger from ws-03 with the second
+    Student account matches those values; the domain default policy shows threshold 0 and is not the
+    answer; warn
     Students that the deliberate failed sign-in is a lab step, so the helpdesk is not surprised. Record
     the baseline policy values without inventing them.
 - module: 5

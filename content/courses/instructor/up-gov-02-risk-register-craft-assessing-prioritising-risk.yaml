@@ -94,7 +94,9 @@ lab_setup:
 - module: 1
   setup: >-
     Revert the range to baseline and confirm the Student can SSH to jump-box as the analyst
-    account. Confirm from jump-box that dc-01 answers the domain password policy query and that
+    account. Confirm from jump-box that dc-01 answers the password policy query for a Student's
+    domain account (the fine-grained TrueNorth Students lockout policy, read over LDAP as that account;
+    the domain default shows threshold 0 and is not the answer) and that
     ws-01 resolves dc-01. Values the Student should find: fw-01 lists two rules (user-to-srv-ad
     allowing the AD ports from the user network, mgmt-to-all allowing everything from the
     management network, everything else default deny); the dc-01 minimum password length and

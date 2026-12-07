@@ -83,11 +83,13 @@ class TestPfsenseEdge:
         rules = list(root.find("filter"))
         floating = [r for r in rules if r.findtext("floating") == "yes"]
         assert [(r.findtext("type"), r.findtext("interface"), r.findtext("direction")) for r in floating] == [
-            ("pass", "wan", "out"), ("block", "wan", "out")]
+            ("pass", "wan", "out"), ("block", "wan", "out"), ("block", "wan", "out")]
         assert floating[0].findtext("destination/address") == "TN_DEPOT"
         assert floating[0].findtext("destination/port") == "TN_DEPOT_PORTS"
         assert floating[0].findtext("protocol") == "tcp"
-        assert floating[1].find("destination/any") is not None  # everything else out of the WAN
+        # the firewall's own DNS out, unlogged (#621), then everything else out of the WAN, logged
+        assert floating[1].findtext("source/network") == "(self)" and floating[1].find("log") is None
+        assert floating[2].find("destination/any") is not None and floating[2].find("log") is not None
 
         # Zone rules that reach the depot use the alias and the port alias, nothing wider;
         # no pass rule anywhere targets "any" (the internet, or the management network).

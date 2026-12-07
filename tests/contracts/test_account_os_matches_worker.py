@@ -85,3 +85,13 @@ def test_appliance_admin_logins_match(name):
               if os_family(vm) == "appliance" and (product := appliance_admin.product_of(vm)) is not None}
     assert accounts.appliance_admins(doc) == worker, name
     assert accounts.APPLIANCE_ADMINS == appliance_admin.ADMIN_USERS
+
+
+def test_account_group_rules_match():
+    """#621: ``groups`` on an account. The API refuses a privileged group on a role: user account
+    and the worker drops one again (vsphere_guest.account_groups): the two lists and the name
+    pattern must be the same, or one side lets through what the other refuses."""
+    from worker.provisioners import vsphere_guest
+
+    assert accounts.PRIVILEGED_GROUPS == vsphere_guest.PRIVILEGED_GROUPS
+    assert accounts.GROUP_RE.pattern == vsphere_guest.POSIX_GROUP.pattern

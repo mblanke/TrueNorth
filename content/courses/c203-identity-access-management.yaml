@@ -131,7 +131,8 @@ modules:
   lab: >-
     Lab: On the small-enterprise range, find what stands between a workstation sign-in and the domain, then
     judge whether the design meets multi-factor authentication. Evidence: the minimum password length, the
-    lockout threshold and the lockout duration from the policy dc-01 enforces; every element the ws-01
+    lockout threshold and the lockout duration from the policy dc-01 enforces on your domain account;
+    every element the ws-01
     sign-in asks for, in order; a factor label of knowledge, possession or inherence for each element.
     Pass: the three policy values are recorded exactly as the range shows them; each sign-in element is
     labelled with its factor category; the design is marked "meets multi-factor authentication" or "does
@@ -142,8 +143,9 @@ modules:
     - hosts: [jump-box]
       action: Log on to jump-box over SSH and note the start time in the lab record.
     - hosts: [jump-box, dc-01]
-      action: From jump-box, read the password policy dc-01 enforces and record the minimum password length, the
-        lockout threshold and the lockout duration as the range shows them.
+      action: From jump-box, read the password policy dc-01 enforces on your domain account, bound to dc-01 over LDAP as your domain account (the msDS-ResultantPSO attribute of your account names the policy; read its values),
+        and record the minimum password length, the lockout threshold and the lockout duration as the range
+        shows them (the fine-grained TrueNorth Students lockout policy, not the domain default, which shows threshold 0).
     - hosts: [ws-01]
       action: Sign in to ws-01 with the account the instructor assigned and record every element the sign-in asks
         for, in order.

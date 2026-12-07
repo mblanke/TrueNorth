@@ -362,6 +362,10 @@ from the depot through its pfSense WAN.
   and deletes the user and rewrites the VM's guestinfo without it. Output goes to
   `/var/log/tn-software-install.log` in the guest; Chocolatey's log is
   `C:\ProgramData\chocolatey\logs\chocolatey.log`.
+- A Linux entry may name a fixed root step to run after the installs (`linux.post`); the
+  only one is `capture_group`: `dumpcap` and `tcpdump` owned by group `wireshark`, mode
+  0750, with `cap_net_raw,cap_net_admin`. An account declared with `groups: [wireshark]`
+  then captures without sudo. It shows as `post:capture_group` in the VM's software results.
 - Results are per VM per package in `provisioner_output.vms[].software`. A failed or
   timed-out package makes the range **partial** (it still goes to `ready`; the errors are
   in `provisioner_output.errors`), never failed. Without an uplink, a depot URL, or an
@@ -976,6 +980,65 @@ To check on a new clone:
 - `reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"` shows no
   `DefaultPassword` and `AutoAdminLogon` 0 after the next reboot;
 - a later interactive Administrator logon is not logged off.
+
+### 7.5 The domain after the promotion, and the range's clocks (#621)
+
+After the forest-root DC ends `ad-ds: ok`, and before any member joins, the worker finishes
+the domain as the DC's Administrator (`worker/provisioners/vsphere_domain_setup.py`; outcome
+in `vms[].domain_setup`):
+- every other account the template declares on the DC becomes a domain user (`role: user`:
+  Domain Users only; `role: admin`: also Domain Admins). Each password goes into
+  `C:\TrueNorth\deploy` by guest file transfer, is read and deleted by the script, and is
+  proven with `ValidateCredentials`. Only a proven user is marked set on the Credentials panel.
+  A Student's console for such a `role: user` account is on the domain's joined Windows client
+  workstations, not on the DC or member servers
+  (`app/classes/consoles.py` `account_machines`). After a lab reset the new password is
+  proven the same way in the guest, since Domain Users may not log on to a DC;
+- the DC is the domain's reliable time source (`w32tm /config /reliable:yes`,
+  `LocalClockDispersion` 0, or systemd-timesyncd and ntpd refuse it for its root distance),
+  and VMware Tools' periodic time sync is turned on for the DC only;
+- DNS query logging (`%SystemRoot%\System32\dns\dns.log`) and the DNS Server Analytical log;
+- when the DC's gateway is the range's pfSense firewall (else `dns_forwarder: skipped`), names outside the domain are
+  forwarded to it, with root hints off;
+- last, account lockout for Students only (ADR 0022 §6): every Student-visible `role: user`
+  domain user is put in the group `TrueNorth Students`, and a fine-grained password policy
+  (`TrueNorth Students lockout`: 5 attempts, 15 minutes) applies to that group. The Default
+  Domain Policy keeps threshold 0, so the domain and local Administrators TrueNorth manages the
+  VMs with never lock. The group may read the policy object. A course step that reads
+  `Get-ADDefaultDomainPasswordPolicy` sees 0: it must read the Student's resultant policy
+  (`Get-ADUserResultantPasswordPolicy student`, or the policy object over LDAP from jump-box).
+
+Windows reads the hardware clock as UTC (`RealTimeIsUniversal`): the DC from the reboot after
+its role install, a member from a reboot before its domain join when its clock is more than
+120 s off its ESXi host's (the flag only takes effect at boot), so it joins in step with the DC.
+vSphere keeps a VM's clock in UTC, and a range in Eastern was 5 h ahead in UTC before this.
+Members follow the domain hierarchy. A node with `time_source: true` (one static address)
+is the range's clock: Ubuntu and Debian VMs (cloud-init, systemd-timesyncd) and the pfSense
+firewall (ntpd) sync to it; small-enterprise marks dc-01.
+
+The pfSense firewall answers DNS outside its system domain with NXDOMAIN (`local-zone: "."
+static`), blocks its own DNS to the internet without logging it, and logs the template's pass
+rules.
+
+To check on a new small-enterprise range:
+- `vms[].domain_setup.status` is `ok` and `student`, `student2` are on the Credentials panel;
+  `RANGE\student` signs in on ws-01;
+- lockout: on dc-01 `Get-ADUserResultantPasswordPolicy student` shows `LockoutThreshold 5`,
+  `Get-ADDefaultDomainPasswordPolicy` still 0, and `net accounts` on ws-01 shows threshold 0
+  (Never); signed in as `student`, the same resultant-policy read works (the group's read
+  right); 5 wrong passwords lock `student2`; guest operations as Administrator still work after
+  5 wrong SMB logons to ws-01 as Administrator;
+- a Student's console list shows ws-01..ws-03 (not dc-01) once `student` is applied;
+- `w32tm /query /source` on dc-01 shows `Local CMOS Clock` and `w32tm /query /status` stratum 1,
+  leap indicator 0; on ws-01 the source is dc-01; `Get-Date` on both matches UTC (no 5 h);
+- on jump-box, `timedatectl timesync-status` shows dc-01 as server (systemd-timesyncd
+  refuses an unsynchronised server, so this proves the DC announces itself);
+- `Get-DnsServerDiagnostics` shows `Queries True`; the Analytical log is enabled;
+- on fw-01, `filter.log` holds pass lines for `user-to-srv-ad`, `dig example.com @10.0.1.1`
+  from jump-box answers NXDOMAIN at once, and `filter.log` grows far slower than the ~2.9 M lines in 19 h of 2026-12-01;
+- on jump-box as analyst: `journalctl -u ssh`, `tail /var/log/auth.log`, `tshark -c 1`,
+  `tcpdump -c 1`, `ldapsearch`, `smbclient -L`, `pyflakes3 --version`, `sshd -T` (needs root;
+  `cat /etc/ssh/sshd_config.d/*.conf` works).
 
 ---
 
