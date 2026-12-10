@@ -393,7 +393,7 @@ modules:
     Lab: On the small-enterprise range, map three real controls to the NIST CSF 2.0 functions they
     serve and judge which function the range covers least. Evidence: each fw-01 rule with its source
     network and ports; the minimum length, lockout threshold and lockout duration from the
-    instructor's password-policy extract; one recent sign-in event from the log on jump-box; the CSF function named for
+    instructor's extract of the password policy that applies to Students' domain accounts; one recent sign-in event from the log on jump-box; the CSF function named for
     each control and the function covered least. Pass: all three controls mapped to a function with
     one sentence of reason; the least-covered function named; one proposed control stated for that
     function.
@@ -406,8 +406,8 @@ modules:
       action: Read the fw-01 rule-set extract the instructor supplies and record each rule with its source
         network and ports.
     - hosts: [jump-box]
-      action: Read the domain password-policy extract the instructor supplies and record the minimum length,
-        the lockout threshold and the lockout duration.
+      action: Read the extract the instructor supplies of the password policy that applies to Students' domain
+        accounts and record the minimum length, the lockout threshold and the lockout duration.
     - hosts: [jump-box]
       action: From the log on jump-box, record one recent sign-in event with its time, account and outcome.
     - hosts: [jump-box]

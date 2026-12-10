@@ -84,7 +84,10 @@ lab_setup:
     the leaver list the lab compares against, with at least two names that match seeded accounts. Confirm
     jump-box SSH access for every student.
 - module: 2
-  setup: Reset the range to the baseline password policy so the recorded values match. Assign each student a
+  setup: Reset the range to the baseline password policy so the recorded values match; the values are those of
+    the fine-grained TrueNorth Students lockout policy on the Students' domain accounts
+    (Get-ADUserResultantPasswordPolicy <account> on dc-01), not the domain default (threshold 0). Assign each
+    student a
     standard user account on ws-01 and confirm the sign-in shows exactly the elements the lab expects. Have
     the factor-category labels (knowledge, possession, inherence) on the board.
 - module: 3

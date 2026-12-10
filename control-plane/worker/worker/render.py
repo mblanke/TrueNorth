@@ -262,6 +262,19 @@ def _render_nics(node: dict, vlan_name: str, vid: int, ip: str, vlan_map: dict, 
     return nics
 
 
+def time_source(nodes: list[dict]) -> tuple[str, str]:
+    """(node id, address) of the first node marked ``time_source: true``, or ("", "") when none
+    is, or it has no one static address (a ``count`` > 1 node, a node with no ``ip``). A node
+    key, so the Range Designer keeps it (``template_extra``)."""
+    node = next((n for n in nodes if isinstance(n, dict) and n.get("time_source") is True), None)
+    if node is None or int(node.get("count", 1) or 1) != 1:
+        return "", ""
+    try:
+        return str(node.get("id")), str(ipaddress.ip_address(str(node.get("ip") or "").strip()))
+    except ValueError:
+        return "", ""
+
+
 def render_topology(
     template: dict,
     range_id: str,
@@ -287,6 +300,9 @@ def render_topology(
     the template's ``firewall_rules`` do not pass AD_JOIN_PORTS from its zone to the zone of
     the domain's forest-root DC (``zone_blocks``): then ``ad_join_blocked`` says why instead.
     ``role_errors`` lists placements that cannot be built (two product images on one VM).
+    A node with ``time_source: true`` and a static address (typically the DC): every other VM
+    gets ``ntp_servers`` = [its address]; Linux VMs (cloud-init, systemd-timesyncd) and the pfSense
+    firewall (ntpd) use it, Windows members follow the domain hierarchy (issue #621).
     """
     range_name = template.get("name") or template.get("id") or range_id
 
@@ -313,6 +329,7 @@ def render_topology(
                              "port_group": port_group}
 
     nodes = _extract_nodes(template)
+    time_node, time_ip = time_source(nodes)
     vms: list[dict] = []
     unresolved: list[str] = []
     role_errors, _ = windows_roles.check_nodes(
@@ -446,6 +463,8 @@ def render_topology(
                 **({"so_allow": list(node["so_allow"])} if isinstance(node.get("so_allow"), list) else {}),
                 # The range's edge firewall (WAN uplink to the depot); see vsphere_infra.pick_edge.
                 **({"edge": True} if node.get("edge") or node.get("wan") else {}),
+                # The range's clock (``time_source``), on every VM but the source itself.
+                **({"ntp_servers": [time_ip]} if time_ip and str(node.get("id")) != time_node else {}),
                 # ``verify_ip: false`` (the node's, else the template's): a deliberately Tools-less
                 # image whose addresses are recorded unverified, never failing the range
                 # (provisioners/vsphere_readiness.py).

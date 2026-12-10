@@ -116,7 +116,9 @@ lab_setup:
     No network changes are needed for this module.
 - module: 5
   setup: Revert to baseline. Supply the two extracts the lab reads, both taken from baseline values
-    unmodified — the fw-01 rule-set extract and the dc-01 domain password-policy extract. Record the
+    unmodified — the fw-01 rule-set extract and an extract of the password policy that applies to the
+    Students' domain accounts (Get-ADUserResultantPasswordPolicy <account> on dc-01, the fine-grained
+    TrueNorth Students lockout policy; the domain default shows lockout threshold 0). Record the
     expected policy values here for staff only so instructors can spot a drifted range quickly.
     Restore the baseline if any value differs. Confirm the log on jump-box holds at least one recent
     sign-in event for the lab's log source.

@@ -121,8 +121,10 @@ lab_setup:
     in its home directory and run the file listing tools unprivileged.'
 - module: 4
   setup: 'Revert the range to its baseline. Confirm dc-01 and ws-01 are reachable from the Student
-    path and that the domain account policy is the baseline one; record the minimum password length,
-    lockout threshold and lockout duration it holds so you can mark Evidence. Confirm the analyst
+    path and that the fine-grained TrueNorth Students lockout policy applies to each Student''s domain
+    account (Get-ADUserResultantPasswordPolicy <account> on dc-01); record the minimum password
+    length, lockout threshold and lockout duration it holds so you can mark Evidence. The domain
+    default policy shows threshold 0 and is not the answer. Confirm the analyst
     account can list sudo policy and read the hash store''s permissions, and assign the ws-01 account
     each Student uses.'
 - module: 5
@@ -167,8 +169,10 @@ common_faults:
     the wrong figure.
   remedy: Require the exact permission string in the notes and check it against your own record.
 - module: 4
-  fault: The dc-01 policy values are recorded from a local policy view instead of the domain policy.
-  remedy: Demonstrate on dc-01 which view answers the domain, and have Students compare the two.
+  fault: The dc-01 policy values are recorded from the domain default policy (or a local policy view)
+    instead of the policy that applies to the Student's account, so the lockout threshold reads 0.
+  remedy: Show Get-ADDefaultDomainPasswordPolicy beside Get-ADUserResultantPasswordPolicy for a Student
+    account on dc-01, and have Students say which one governs their own sign-ins.
 - module: 5
   fault: Students read only the most recent boot in the journal and miss the sign-in record
     entirely.

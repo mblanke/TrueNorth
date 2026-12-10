@@ -919,6 +919,31 @@ class TestAccountRules:
         specs, errors = account_rules.parse(assets, tenant_id=None)
         assert errors == [] and [s.machine for s in specs] == ["kali"]
 
+    def test_groups_linux_only_valid_names_nothing_privileged_on_a_user(self):
+        """#621: the jump host's analyst reads the journal and captures packets, never more."""
+        nodes = [{"id": "jump", "os": "ubuntu-2404"}, {"id": "dc01", "os": "windows-server-2022"}]
+
+        def errors(**acct):
+            item = {"machine": "jump", "username": "analyst", "generate": True, "student_visible": True, **acct}
+            return [e["message"] for e in account_rules.parse({"nodes": nodes, "accounts": [item]},
+                                                              tenant_id=None)[1]]
+
+        assert errors(groups=["adm", "systemd-journal", "wireshark"]) == []
+        assert errors(groups=["docker"], role="admin") == []
+        assert "root in all but name" in errors(groups=["adm", "sudo"])[0]
+        assert "root in all but name" in errors(groups=["docker"])[0]
+        assert "group names" in errors(groups=["Bad Name"])[0]
+        assert "group names" in errors(groups="adm")[0]
+        assert "not Linux" in errors(machine="dc01", groups=["adm"])[0]
+        import pathlib
+
+        import yaml
+
+        root = pathlib.Path(__file__).resolve().parents[2]
+        doc = yaml.safe_load((root / "content/ranges/small-enterprise/template.yaml").read_text())
+        specs, errs = account_rules.parse(doc, tenant_id=None)
+        assert errs == [] and {(s.machine, s.username) for s in specs} >= {("dc-01", "student"), ("dc-01", "student2")}
+
     def test_assets_beside_nodes_are_not_machines(self):
         """As worker/render.py: with nodes, assets build nothing, so they take no accounts."""
         doc = {"nodes": [{"id": "dc01"}], "assets": [{"role": "kali", "type": "vm", "count": 1}],

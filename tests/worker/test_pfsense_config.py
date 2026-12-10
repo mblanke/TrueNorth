@@ -95,11 +95,13 @@ class TestSocTrainingEdge:
         _, root = _soc()
         floating = [r for r in _rules(root) if r.findtext("floating") == "yes"]
         assert [(r.findtext("type"), r.findtext("interface"), r.findtext("direction"), r.findtext("quick"))
-                for r in floating] == [("pass", "wan", "out", "yes"), ("block", "wan", "out", "yes")]
+                for r in floating] == [("pass", "wan", "out", "yes"), ("block", "wan", "out", "yes"),
+                                       ("block", "wan", "out", "yes")]
         assert floating[0].findtext("destination/address") == "TN_DEPOT"
         assert floating[0].findtext("destination/port") == "TN_DEPOT_PORTS"
         assert floating[0].findtext("protocol") == "tcp"
-        assert floating[1].find("destination/any") is not None
+        assert floating[2].find("destination/any") is not None
+        assert floating[2].find("log") is not None  # "nothing else leaves the range" stays logged
         aliases = {a.findtext("name"): (a.findtext("type"), a.findtext("address")) for a in root.find("aliases")}
         assert aliases["TN_DEPOT"] == ("host", "10.30.32.10")
         assert aliases["TN_DEPOT_PORTS"] == ("port", "8081 3142")
@@ -136,6 +138,58 @@ class TestSocTrainingEdge:
         assert root.find("system/disablereplyto") is not None
         _, isolated = _soc(uplink=False)
         assert isolated.find("system/disablereplyto") is None  # no WAN gateway, nothing to switch off
+
+    def test_template_rules_are_logged_dns_and_depot_rules_are_not(self):
+        # #621: pfSense logged only blocks, so allowed traffic was invisible in filter.log.
+        _, root = _soc()
+        template_rules = [r for r in _rules(root) if r.findtext("floating") != "yes"
+                          and not (r.findtext("descr") or "").endswith(("DNS to the firewall", "software depot"))]
+        assert template_rules and all(r.find("log") is not None for r in template_rules)
+        assert {r.findtext("type") for r in template_rules} >= {"pass"}
+        quiet = [r for r in _rules(root) if (r.findtext("descr") or "").endswith(("DNS to the firewall",
+                                                                                   "software depot"))]
+        assert quiet and all(r.find("log") is None for r in quiet)
+
+    def test_the_firewalls_own_dns_egress_is_blocked_quietly_before_the_logged_block(self):
+        # #621: fw-01's unbound asked the root servers; "nothing leaves the range" logged each try.
+        _, root = _soc()
+        floating = [r for r in _rules(root) if r.findtext("floating") == "yes"]
+        own = next(r for r in floating if "own DNS" in (r.findtext("descr") or ""))
+        assert own.findtext("type") == "block" and own.find("log") is None
+        assert own.findtext("source/network") == "(self)"
+        assert (own.findtext("protocol"), own.findtext("destination/port")) == ("tcp/udp", "53")
+        assert floating.index(own) < len(floating) - 1  # ahead of the logged catch-all
+
+    def test_the_resolver_answers_for_the_range_only(self):
+        import base64
+
+        _, root = _soc()
+        opts = base64.b64decode(root.findtext("unbound/custom_options")).decode()
+        assert opts.splitlines() == ["server:", 'local-zone: "." static']
+        assert root.findtext("unbound/system_domain_local_zone_type") == "transparent"  # host data still answers
+
+    def test_time_servers(self):
+        rng = _range("soc-training")
+        cfg = pf.build_config(_firewall(rng), networks=rng["networks"], time_servers=["10.60.202.10"])
+        assert ET.fromstring(cfg.xml).findtext("system/timeservers") == "10.60.202.10"
+        _, root = _soc()
+        assert root.find("system/timeservers") is None  # none named: no pool lookups either
+        with pytest.raises(ValueError):
+            pf.build_config(_firewall(rng), networks=rng["networks"], time_servers=["pool.ntp.org"])
+
+    def test_small_enterprise_firewall(self):
+        # #621: the global catalog (3268/3269) passes user -> srv; fw-01 takes time from dc-01.
+        rng = _range("small-enterprise")
+        fw = _firewall(rng, "fw-01")
+        assert fw["ntp_servers"] == ["10.0.2.10"]
+        cfg = pf.build_config(fw, networks=rng["networks"], rules=rng["template"]["network"]["firewall_rules"],
+                              depot_host="10.30.32.10", time_servers=fw["ntp_servers"])
+        root = ET.fromstring(cfg.xml)
+        assert root.findtext("system/timeservers") == "10.0.2.10"
+        ports = {a.findtext("name"): a.findtext("address").split() for a in root.find("aliases")}
+        assert {"3268", "3269"} <= set(ports["TN_P_user_to_srv_ad"])
+        assert all(r.find("log") is not None for r in _rule(root, "user-to-srv-ad"))
+        assert len(pf.encode(cfg.xml)) < pf.MAX_GUESTINFO
 
     def test_trackers_are_unique(self):
         _, root = _soc()
@@ -186,7 +240,8 @@ class TestUpstreamFirewall:
         root = ET.fromstring(cfg.xml)
         assert not _rule(root, "ot-isolation")  # its source zone is not on fw01
         assert [r.findtext("descr") for r in _rules(root) if r.find("floating") is not None] == [
-            "TrueNorth: range -> depot only", "TrueNorth: nothing else leaves the range"]
+            "TrueNorth: range -> depot only", "TrueNorth: the firewall's own DNS stays in the range (not logged)",
+            "TrueNorth: nothing else leaves the range"]
         assert cfg.notes == []
 
     def test_an_upstream_nic_must_be_nic_0(self):
@@ -230,7 +285,8 @@ class TestVariants:
     def test_uplink_without_a_depot_blocks_all_egress(self):
         _, root = _soc(depot="")
         floating = [r for r in _rules(root) if r.findtext("floating") == "yes"]
-        assert [r.findtext("type") for r in floating] == ["block"]
+        assert [r.findtext("type") for r in floating] == ["block", "block"]  # own DNS (quiet), then everything
+        assert floating[-1].find("destination/any") is not None and floating[-1].find("log") is not None
         assert not [r for r in _rules(root) if (r.findtext("descr") or "").endswith("software depot")]
 
     def test_star_source_and_unknown_zones(self):

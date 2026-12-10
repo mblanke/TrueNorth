@@ -79,6 +79,10 @@
           "verify_ip": {
             "type": "boolean",
             "description": "false: do not hold this VM's guest addresses to VMware Tools at build time (an image deliberately built without Tools); its planned addresses are recorded unverified. Default: the template's verify_ip, else true."
+          },
+          "time_source": {
+            "type": "boolean",
+            "description": "true: this node (one static address, typically the DC) is the range's clock: Ubuntu/Debian machines (systemd-timesyncd) and the pfSense firewall (ntpd) sync to it (issue #621). Windows domain members follow the domain hierarchy."
           }
         }
       }
@@ -148,6 +152,15 @@
               "null"
             ],
             "maxLength": 500
+          },
+          "groups": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_-]{0,31}$"
+            },
+            "description": "Linux machines only: supplementary groups the account is added to at deploy (cloud-init). A role: user account may not be in a privileged group (sudo, root, docker, ...)."
           }
         },
         "oneOf": [

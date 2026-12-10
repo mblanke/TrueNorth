@@ -291,7 +291,7 @@ modules:
   lab: >-
     Lab: On the small-enterprise range, grade profiling statements by how the evidence was obtained.
     Evidence: the fw-01 rules that allow administration traffic from the management network; the
-    domain password policy values read from dc-01; the result of one deliberate failed sign-in from
+    values of the password policy dc-01 applies to your domain account; the result of one deliberate failed sign-in from
     ws-03, including the exact error text and whether the account locked; and each recorded statement
     graded observed, inferred or assumed with a confidence word. Pass: every statement carries a grade
     and a confidence word; each inferred or assumed statement names the observation it rests on; one
@@ -302,7 +302,7 @@ modules:
     - hosts: [jump-box]
       action: Log on to jump-box over SSH and record the fw-01 rules that allow administration traffic from the management network.
     - hosts: [jump-box, dc-01]
-      action: From jump-box, read the domain password policy on dc-01 over the network and record the minimum length, lockout threshold and lockout duration.
+      action: From jump-box, read the password policy dc-01 applies to your domain account, bound to dc-01 over LDAP as your domain account (the msDS-ResultantPSO attribute of your account names the policy; read its values), and record the minimum length, lockout threshold and lockout duration (the fine-grained TrueNorth Students lockout policy, not the domain default, which shows threshold 0).
     - hosts: [ws-03, dc-01]
       action: From ws-03, make one sign-in attempt with a wrong password as the standard user and record the exact error text and whether the account locked.
     - hosts: [jump-box]

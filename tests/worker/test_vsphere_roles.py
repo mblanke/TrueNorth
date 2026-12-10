@@ -72,6 +72,9 @@ def test_features_install_then_the_forest_root_is_promoted(reboots):
     feature_script, forest_script, verify_script = s.scripts
     assert "Install-WindowsFeature -Name AD-Domain-Services,DNS,GPMC" in feature_script
     assert "Resize-Partition -DriveLetter C" in feature_script
+    # #621: the promotion's reboot reads vSphere's UTC hardware clock as UTC, not as Eastern.
+    assert feature_script.index("-Name RealTimeIsUniversal -PropertyType DWord -Value 1") < feature_script.index(
+        "Install-WindowsFeature")
     assert "Install-ADDSForest -DomainName 'corp.test' -DomainNetbiosName 'CORP'" in forest_script
     assert "Win32_ComputerSystem" in verify_script and "DomainRole" in verify_script
     assert len(calls) == 2

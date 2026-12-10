@@ -546,3 +546,38 @@
 - Next, on site: rebuild small-enterprise, ping ws-01..03 from the jump host; press
   "Probe again" and check "as measured from" names tn-probe-mgmt/srv/user.
 
+
+## 2026-12-01 (Mac) — small-enterprise range fixes for #621 (branch fix/621-small-enterprise-range)
+
+- Items 1-3 and 5-9 of #621 (item 4, Windows ping, is the probe-node PR). PR opened, not merged.
+  Not run on hardware.
+- New: `worker/provisioners/vsphere_domain_setup.py` (domain users from accounts declared on the
+  forest-root DC, w32tm reliable + LocalClockDispersion 0, DNS query/Analytical logging, forwarder
+  to a pfSense gateway, lockout 5/15/15 as a PSO on the TrueNorth Students group, ADR 0022 §6); `accounts[].groups`
+  (Linux, API + schema + cloud-init); catalogue `post: [capture_group]`; node `time_source: true`
+  (timesyncd, pfSense ntpd); pfSense logs template rules, unbound `local-zone "." static`, quiet
+  block of its own DNS; members reboot before the join when their clock is off the host's
+  (RealTimeIsUniversal); Student consoles for a proven domain user go to the joined workstations.
+- small-enterprise template: `student`, `student2` domain users on dc-01, analyst groups,
+  jump-box tools, 3268/3269, dc-01 `time_source: true`. Site templates are not reloaded (#573): paste
+  the template on TN-MGMT01 by hand; re-run the depot prefetch for the new apt packages.
+- Open / site checks: runbook §7.5. ADR 0022 generic Student login: follow-up PR (credential
+  service, wiki, record-my-password, no Student rotation); console change awaits owner approval.
+  Not done: a read-only Student login on fw-01, a WinRM/PowerShell client on jump-box.
+- Overlaps: #615 (catalogue, vsphere_api), #617 (pfsense_config), #618 (template), #620
+  (vsphere_roles, vsphere_api, vsphere_guest).
+
+## 2026-12-01 evening (Mac) — PR #623 after the owner's decisions (ADR 0022, PR #624)
+
+- Lockout moved out of the Default Domain Policy: a fine-grained password policy on the group
+  `TrueNorth Students` (Student-visible `role: user` domain users only; the group may read it).
+  Administrators and staff accounts can never lock. Courses that read the default domain
+  policy see 0 and need rewording to the Student's resultant policy (owner question on #623).
+- ADR 0022's generic Student login (credential service, wiki, record-my-password, no Student
+  rotation) is a follow-up PR; #623 keeps generated passwords until then. How one generic
+  login covers `student` and `student2` is an open owner question.
+- Owner answers (later the same evening): consoles approved; course steps in C102, C105, C203,
+  up-cti-03 (C557), up-gov-02 (C502) reworded to read the Student's own policy. up-ir-05 has the
+  same steps and was not listed: ask the owner.
+- Next: the follow-up PR for ADR 0022; site checks in runbook §7.5.
+
