@@ -29,7 +29,7 @@
     "@fontsource/space-grotesk": "^5.2.10",
     "@joint/core": "^4.3.3",
     "@novnc/novnc": "1.5.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "echarts": "^6.1.0",
     "gsap": "^3.15.0",
     "keycloak-angular": "^21.0.0",
