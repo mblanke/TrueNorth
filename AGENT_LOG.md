@@ -468,7 +468,6 @@
   - joined members lose non-AD DNS (no forwarder on the DC);
   - the on-site Windows 11 checklist is in runbook §7.4.
 - Next: at the office, build medium-enterprise and run the runbook §7.4 checks.
-||||||| parent of 01b0cb42 (docs: 2026-11-30 afternoon log entry: real ranges, VLANs fixed, why none certify yet)
 
 ## 2026-11-30 (afternoon) — on site: real ranges, why none certify yet, VLANs fixed (Mac, wired)
 
@@ -494,7 +493,6 @@
   AD and Windows-join worker PRs.
 - Next: land the worker fixes, add staff-only probe nodes to the templates, rebuild, certify,
   then run the course labs (runner and brief kept on the host in ~tnadmin/prove).
-||||||| parent of 4d464130 (fix(catalogue): account for every template services name; php, dovecot; reasons for the rest)
 
 ## 2026-11-30 (evening) — software catalogue gaps from the range builds (Mac)
 
@@ -509,7 +507,6 @@
   those installs fail and the range is partial.
 - Next: the SIEM node (OpenSearch + log shippers) needs its own image or deploy-time setup;
   not started.
-||||||| parent of 299715be (fix(provisioning): see a forest promotion through when it takes the guest login)
 
 ## 2026-12-01 — forest promotion loses the guest login (Mac, agent worktree)
 
@@ -520,7 +517,6 @@
   fails ad-ds without a reboot.
 - Not run on hardware. On site: time from the login drop to dcpromo.log completion (sizes
   `FOREST_AUTH_LOST_SETTLE`), and whether `runtime.bootTime` moves on a guest restart.
-||||||| parent of 941f7aaa (fix(ranges): tenant-scoped lookups in the build-ticket pass; AGENT_LOG (#610))
 
 ## 2026-11-30 (evening) — #610: a failed range build ends failed and opens a ticket (Mac)
 
