@@ -570,6 +570,15 @@ Use soc-training, or a small PO range. Check:
       red-vs-blue red_team) a Student can answer as the gateway on the wire and blackhole
       the rest, so a trusted probe proves its guest was not tampered with, not its LAN; and
       none of this has been run on hardware yet
+- [ ] from the jump host, every range Windows VM answers ping (`vms[].icmp_echo.status`
+      `ok`). The build adds one inbound Windows Firewall rule,
+      `TrueNorth-Range-ICMPv4-Echo-In`: ICMPv4 echo request only, on the Domain, Private and
+      Public profiles (`worker/provisioners/vsphere_icmp_echo.py`). It is added in the
+      Administrator login that verifies the VM's accounts, or by the reconcile task once a
+      late Sysprep has finished. A Windows 10/11 client also gets the same rule from its
+      first-logon run-once (`netsh`), so it answers even if that later login fails. A server
+      whose Administrator is never verified gets no rule, and its range shows the account
+      warning. Ranges built before this change keep the old behaviour until they are rebuilt
 - [ ] the pfSense LAN interface is the `.1` of each range subnet
 - [ ] Security Onion is set up (`securityonion.status` `ok`, see **7.2**) and sees traffic
       on the monitoring port group (promiscuous mode is enabled only there)

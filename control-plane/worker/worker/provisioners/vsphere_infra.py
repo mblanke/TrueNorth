@@ -632,6 +632,10 @@ WINDOWS_CLIENT_RUN_ONCE = (
     # it either way, and can never fail (absent value: still exit 0), so the logoff always runs.
     'cmd /c reg delete "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon" /v DefaultPassword /f '
     ">nul 2>&1 & exit 0",
+    # Answer ping from inside the range even if the build's later Administrator login fails
+    # (vsphere_icmp_echo adds the same rule then, replacing this one by its display name).
+    'netsh advfirewall firewall add rule name="TrueNorth range: ICMPv4 echo request (in)" dir=in action=allow '
+    "protocol=icmpv4:8,any profile=domain,private,public",
     "shutdown /l",  # log the autologon session off: no desktop left signed in as Administrator
 )
 
