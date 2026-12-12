@@ -67,6 +67,7 @@ from ..auth import CurrentUser
 from ..models import AuditLog, Exercise, ExerciseState, Range, RangeSnapshot, RangeState, Template, UserRole
 from ..rbac import Permission, user_has_permission
 from . import accounts as account_rules
+from . import student_login
 from .models import RangeCredential, RangeCredentialSnapshot
 
 logger = logging.getLogger("truenorth.range_credentials")
@@ -149,20 +150,25 @@ def sync(db: Session, rng: Range, *, rotate_student: bool = False) -> int:
     rows = {(r.machine, r.username.casefold()): r for r in _rows(db, rng)}
     for spec in specs:
         row = rows.pop(spec.key, None)
+        generic = student_login.for_account(spec)  # ADR 0022: the site's generic Student login
         if row is None:
             row = RangeCredential(
                 tenant_id=rng.tenant_id, range_id=rng.id, machine=spec.machine, username=spec.username,
-                password=spec.password, generated=False, student_visible=spec.student_visible, role=spec.role,
-                notes=spec.notes, applied=False, source=spec.source, scenario=spec.scenario,
+                password=generic or spec.password, generated=False, student_visible=spec.student_visible,
+                role=spec.role, notes=spec.notes, applied=False, source=spec.source, scenario=spec.scenario,
             )
-            if spec.generate:
+            if spec.generate and generic is None:
                 _issue(row)
             db.add(row)
             continue
         row.username, row.student_visible, row.role, row.notes, row.applied = (
             spec.username, spec.student_visible, spec.role, spec.notes, False)
         row.source, row.scenario, row.previous_password, row.pending_operation = spec.source, spec.scenario, None, None
-        if spec.generate:
+        if generic is not None:
+            # A rebuild puts the generic login back, over a change a Student recorded (ADR 0022 §5).
+            if row.generated or row.password != generic:
+                row.password, row.generated = generic, False
+        elif spec.generate:
             if not row.generated:  # was a literal: make one up now
                 _issue(row)
             elif rotate_student and row.student_visible:
@@ -360,8 +366,21 @@ def on_restore(db: Session, rng: Range, snap: RangeSnapshot, actor: CurrentUser 
     operation = restore_operation(snap)
     kinds = _machine_kinds(db, rng)
     recorded = snapshot_passwords(db, rng, snap)
-    undo, rotated, reapplied = [], [], []
+    undo, rotated, reapplied, restored = [], [], [], []
     for row in _rows(db, rng):
+        if is_generic(row):
+            # ADR 0022 §5: the generic Student login is never rotated. The revert puts back the
+            # password the snapshot recorded, over a change a Student recorded since
+            # (``record``). Pending under the restore's operation, like a rotation: the
+            # worker settles it once the revert ran (credential_rotation.run), and a restore
+            # that fails or is skipped puts the recorded password back (roll_back_operation).
+            was = recorded.get(row.id)
+            if row.applied and was is not None and was != row.password:
+                undo.append(_snapshot_state(row))
+                row.previous_password, row.pending_operation = row.password, operation
+                row.password, row.applied = was, False
+                restored.append(f"{row.machine}/{row.username}")
+            continue
         if not rotatable(row) or not row.applied or guest_change_refusal(rng, row, kinds):
             continue
         guest_now = row.password
@@ -374,10 +393,11 @@ def on_restore(db: Session, rng: Range, snap: RangeSnapshot, actor: CurrentUser 
             row.previous_password, row.pending_operation, row.applied = guest_now, operation, False
             reapplied.append(f"{row.machine}/{row.username}")
     db.flush()
-    if rotated or reapplied:
+    if rotated or reapplied or restored:
         _audit(db, actor, rng, "range_credential_rotate", {
             "range_id": str(rng.id), "reason": "snapshot restore", "operation_id": operation,
-            "rotated": rotated, "reapplied": reapplied, "in_guest": True})
+            "rotated": rotated, "reapplied": reapplied, "in_guest": True,
+            **({"restored_from_snapshot": restored} if restored else {})})
     return undo
 
 
@@ -440,6 +460,9 @@ def rotate(db: Session, rng: Range, row: RangeCredential, user: CurrentUser, rea
     rotation can reach. The change is tagged with ``operation_id`` (the worker task settles
     only its own). Audited, without the password. Does not commit."""
     if not rotatable(row):
+        if is_generic(row):
+            raise HTTPException(409, "This account has the site's generic Student login (ADR 0022); it is not "
+                                     "rotated: a rebuild or reset puts it back")
         raise HTTPException(409, "This account's password was typed into the range template (a scenario "
                                  "account, authored by design); it is not rotated")
     if row.pending:
@@ -476,6 +499,43 @@ def rotate(db: Session, rng: Range, row: RangeCredential, user: CurrentUser, rea
         "range_id": str(rng.id), "machine": row.machine, "username": row.username, "reason": reason,
         "operation_id": operation_id, "in_guest": in_guest})
     return in_guest
+
+
+RECORD_MAX = 64
+
+
+def is_generic(row: RangeCredential) -> bool:
+    """Whether ``row`` holds the site's generic Student login (ADR 0022): a declared
+    Student-visible account whose password TrueNorth did not generate and no author typed in."""
+    return bool(row.student_visible and not row.generated and not row.scenario
+                and (row.source or "declared") == "declared")
+
+
+def record(db: Session, rng: Range, row: RangeCredential, password: str, actor: CurrentUser, scope: str,
+           context: dict[str, str] | None = None) -> None:
+    """A Student (or staff) changed a generic Student login's password inside the range and
+    records the new one, so instructors and the helpdesk can still sign in (ADR 0022 §4). Only
+    an account with the generic login (``is_generic``) the last build set, with no change
+    pending: never a staff, implicit (a lab session's), scenario or per-range generated one.
+    Nothing changes in the guests: TrueNorth writes down what the Student says. A rebuild or
+    reset puts the template's password back. Audited (``range_credential_record``), never the
+    password. Does not commit."""
+    if not is_generic(row):
+        raise HTTPException(409, "Only the site's generic Student login is recorded here (ADR 0022); other accounts "
+                                 "are rotated by an admin or keep the password the template authored")
+    if not row.applied:
+        raise HTTPException(409, "This account has not been set in the range yet, so there is nothing to change")
+    if row.pending:
+        raise HTTPException(409, "A change of this account's password is still being applied in the guests; "
+                                 "record yours once it shows as set")
+    if not password or len(password) > RECORD_MAX or any(c in password for c in "\r\n\t"):
+        raise HTTPException(422, f"Enter the new password as typed in the range (1-{RECORD_MAX} characters, one line)")
+    row.password = password
+    db.flush()
+    _audit(db, actor, rng, "range_credential_record", {
+        "range_id": str(rng.id), "machine": row.machine, "username": row.username, "scope": scope,
+        **(context or {})})
+    _document(db, rng, actor)  # the page stops showing the generic login for it
 
 
 def forget(db: Session, range_id: uuid.UUID) -> None:

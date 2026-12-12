@@ -321,6 +321,17 @@ class TestRun:
         cr.run(RANGE_ID, operation_id=OP)
         assert "b2" not in {cid for cid, _, _ in env["settled"]}
 
+    def test_a_generic_student_login_a_restore_put_back_is_applied_by_the_revert(self, env, monkeypatch):
+        """ADR 0022: never generated, so never changed in the guest; the revert set it."""
+        generic = _row("g1", "ws01", "student2", generated=False, password=SNAP)
+        monkeypatch.setattr(db_ops, "account_rows", lambda db, rid, ids=None: [*ROWS, generic])
+        cr.run(RANGE_ID, snapshot_id="snap-1", operation_id=OP)
+        assert ("g1", "sealed-g1-" + SNAP, True) in env["settled"]
+        assert not any(w["changes"] and "student2" in {c.username for c in w["changes"]} for w in env["asked"])
+        env["settled"].clear()
+        cr.run(RANGE_ID, operation_id=OP)  # an admin rotation (no snapshot) never settles it
+        assert "g1" not in {cid for cid, _, _ in env["settled"]}
+
     def test_a_failed_or_skipped_restore_puts_its_changes_back(self, env):
         restore = SimpleNamespace(name=cr.RESTORE_TASK, request=SimpleNamespace(args=[RANGE_ID, "snap-1"]))
         cr._after_failed_restore(sender=restore)

@@ -129,6 +129,32 @@
       password: every account is generated per range. Remove it from the vault.
   when: tn_range_default_password | default('') | string | length > 0
 
+# ADR 0022: the generic Student login is empty, or one the credential service accepts
+# (range_credentials/student_login.py) and Windows takes, and never a template build
+# password (the template-login check proves those no longer log in). Never prints a value.
+- name: Preflight — the generic Student login is usable (ADR 0022)
+  vars:
+    _pw: "{{ tn_range_student_password | default('') | string }}"
+    _build: >-
+      {{ [tn_template_windows_admin_password | default('') | string,
+          tn_template_linux_password | default('') | string] | select | list }}
+  ansible.builtin.assert:
+    that: >-
+      _pw | length == 0 or (
+        _pw | length >= 12 and _pw | length <= 64
+        and _pw is match('^[A-Za-z0-9._!#%+=-]+$')
+        and ([_pw is search('[A-Z]'), _pw is search('[a-z]'), _pw is search('[0-9]'),
+              _pw is search('[^A-Za-z0-9]')] | select | list | length) >= 3
+        and _pw | lower is not search('student|analyst')
+        and _pw not in _build)
+    fail_msg: >-
+      vault_range_student_password must be empty, or 12-64 characters of letters, digits and
+      - _ . ! # % + = with three of upper case, lower case, digits and symbols, must not contain
+      "student" or "analyst" (Windows refuses a password containing the account name), and must
+      differ from the template build passwords.
+    success_msg: >-
+      generic Student login: {{ 'set' if _pw | length else 'not set (Students get per-range passwords)' }}
+
 # The templates' build login goes into .env.production single-quoted. Never prints a value.
 - name: Preflight — the template build login is usable
   vars:

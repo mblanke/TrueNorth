@@ -2,7 +2,9 @@
 
 - **Status:** accepted 2026-12-01 (owner decision). **Amends ADR 0013 §3** (credential hardening).
 - **Date:** 2026-12-01
-- **Code:** none yet. Follows the work-site lab runs of 2026-12-01 (#621, PR #623).
+- **Code:** `range_credentials/student_login.py`, `service.py` (`sync`, `on_restore`, `record`),
+  `router.py` (`POST .../credentials/{id}/record`), `wiki_doc.py`; installer
+  `vault_range_student_password`. Follows the work-site lab runs of 2026-12-01 (#621, PR #623).
 
 ## Context
 
@@ -41,6 +43,19 @@ Student who changes one should record the change.
 7. **Certification.** The template-password check of ADR 0013 §3 still applies to every staff
    account (the template build password must be refused). The generic Student password is a
    different value and is expected to work.
+
+## Implementation notes (2026-12-12, owner)
+
+- **Account names stay the template's.** Students sign in to TrueNorth with their Student ID
+  and high-side key (ADR 0015); inside an exercise range they use the template's own
+  Student accounts (`student`, `student2`, `analyst`, ...). "One generic login" is one
+  site-wide **password** on all of them, so course text naming those accounts stays valid and
+  `student2` needs no rule of its own.
+- Only accounts a template **declares** `student_visible: true` with `generate: true` take
+  it. A lab session's implicit logins and scenario accounts do not.
+- Unset, or a value Windows refuses for an account's name (it must not contain `student` or
+  `analyst`): that account gets a per-range password, as before.
+- A restore puts back what the snapshot recorded; a rebuild puts back the generic password.
 
 ## Consequences
 

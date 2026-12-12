@@ -441,6 +441,11 @@ tn_depot_ports: "8081,3142"
 tn_software_install_timeout: 1800
 # IGNORED since ADR 0013 (no site-wide range password); preflight says so when it is set.
 tn_range_default_password: "{{ vault_range_default_password | default('') }}"
+# ADR 0022: the generic Student login of exercise ranges. Every account a range template
+# hands to Students (student_visible, generate) gets this password on every range; staff
+# accounts keep per-range passwords. Empty: per-range passwords for Students too. Rendered
+# as RANGE_STUDENT_PASSWORD (API only). Preflight checks it.
+tn_range_student_password: "{{ vault_range_student_password | default('') }}"
 # The golden templates' generic build login (ADR 0012 §5, limited by ADR 0013 §3 to the
 # template's construction): the same values as Packer's lab.auto.pkrvars.hcl
 # (windows_admin_password, ssh_username / ssh_password). No range VM keeps it: every range

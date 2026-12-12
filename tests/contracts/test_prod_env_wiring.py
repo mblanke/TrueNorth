@@ -50,6 +50,18 @@ def test_compose_passes_the_production_settings():
     assert any(v.endswith(":/etc/prometheus/secrets:ro") for v in s["prometheus"]["volumes"])
 
 
+def test_only_the_api_gets_the_generic_student_login():
+    """ADR 0022: the installer renders RANGE_STUDENT_PASSWORD; the API reads it. The workers
+    set what the credential rows say and never need it."""
+    s = _services()
+    assert _env(s["api"])["RANGE_STUDENT_PASSWORD"] == "${RANGE_STUDENT_PASSWORD:-}"
+    for name, service in s.items():
+        if name != "api":
+            assert "RANGE_STUDENT_PASSWORD" not in _env(service), name
+    env = (INSTALL / "roles/tn_config/templates/env.production.j2").read_text()
+    assert "RANGE_STUDENT_PASSWORD='{{ tn_range_student_password" in env
+
+
 def test_prometheus_sends_both_bearer_tokens():
     prom = yaml.safe_load((DOCKER / "monitoring/prometheus/prometheus.yml").read_text())
     jobs = {j["job_name"]: j for j in prom["scrape_configs"]}

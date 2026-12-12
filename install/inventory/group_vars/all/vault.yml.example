@@ -36,6 +36,16 @@ vault_vsphere_password: "CHANGE_ME"
 # quote ('), no newline.
 vault_range_default_password: ""
 
+# ── Generic Student login of exercise ranges (ADR 0022) ───────────────
+# One password for every Student account of every range (student, student2, analyst, ...):
+# shown to Students on their range page and in the staff range wiki page. Students may change
+# it in the range and record the new one; a rebuild or reset puts it back. Staff accounts
+# never get it. 12-64 characters of letters, digits and - _ . ! # % + =, with three of
+# upper case, lower case, digits and symbols, never a template build password, and not
+# containing a Student account name (student, analyst): Windows refuses that for the account.
+# Empty: Students get per-range generated passwords (before ADR 0022).
+vault_range_student_password: ""
+
 # ── Golden templates' build login (ADR 0012 §5) ───────────────────────
 # The passwords the templates were built with: Packer's lab.auto.pkrvars.hcl
 # windows_admin_password and ssh_password (user: tn_template_linux_user, default ubuntu).

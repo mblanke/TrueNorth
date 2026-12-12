@@ -7399,6 +7399,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ranges/{range_id}/credentials/{credential_id}/record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Range Credential
+         * @description Record the password a Student changed a Student account to inside the range, so
+         *     instructors and the helpdesk can still sign in to help (ADR 0022 §4). **Permission:
+         *     range:read**, then as the list: a Student for an account handed to them on a range they
+         *     take part in, staff for any Student-visible account. Nothing changes in the guests. A
+         *     rebuild or reset puts the template's password back. Audited (``range_credential_record``),
+         *     never the password.
+         */
+        post: operations["record_range_credential_ranges__range_id__credentials__credential_id__record_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ranges/{range_id}/credentials/{credential_id}/reveal": {
         parameters: {
             query?: never;
@@ -18858,6 +18883,12 @@ export interface components {
              */
             generated: boolean;
             /**
+             * Generic
+             * @description The site's generic Student login (ADR 0022): the same password on every range; a Student may change it and record the new one
+             * @default false
+             */
+            generic?: boolean;
+            /**
              * Id
              * Format: uuid
              * @description The account's id: POST .../credentials/{id}/reveal shows its password
@@ -19403,6 +19434,14 @@ export interface components {
              * @description Different people
              */
             students: number;
+        };
+        /** RecordIn */
+        RecordIn: {
+            /**
+             * Password
+             * @description The new password, exactly as set in the range
+             */
+            password: string;
         };
         /**
          * RegistrationApproveIn
@@ -36260,6 +36299,63 @@ export interface operations {
             };
             /** @description No such range in the caller's tenant, or a Student who does not take part in it */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_range_credential_ranges__range_id__credentials__credential_id__record_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                range_id: string;
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RangeCredentialOut"];
+                };
+            };
+            /** @description The caller's role sees no range credentials (observers) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such range or account the caller may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A staff account, one not set yet, or one with a change still pending */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -17,6 +17,10 @@ POST /ranges/{range_id}/credentials/{id}/rotate     range:credentials_rotate (ad
 POST /ranges/{range_id}/credentials/{id}/settle     range:credentials_rotate (admin): a stuck
                                                     pending change back to the in-guest
                                                     password. Audited (range_credential_settle).
+POST /ranges/{range_id}/credentials/{id}/record     as the list, for a Student-visible account:
+                                                    the password a Student changed it to in
+                                                    the range (ADR 0022 §4). Audited
+                                                    (range_credential_record).
 ==================================================  =========================================
 
 Who sees what is ``service.py``'s docstring. A Student's own lab session is also reached
@@ -71,6 +75,8 @@ class RangeCredentialOut(BaseModel):
                               "reconcile task. not_set: not set by TrueNorth or not built yet")
     rotated_at: datetime | None = Field(None, description="When its password was last replaced (rebuild, reset, "
                                                           "admin rotation)")
+    generic: bool = Field(False, description="The site's generic Student login (ADR 0022): the same password on "
+                                             "every range; a Student may change it and record the new one")
     pending_change: bool = Field(False, description="A change of its password is being applied in the guests: "
                                                     "a reveal shows the password they still have, and it cannot "
                                                     "be rotated again until the change settles")
@@ -94,6 +100,11 @@ class RotateIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500, description="Why, for the audit log")
 
 
+class RecordIn(BaseModel):
+    password: str = Field(min_length=1, max_length=service.RECORD_MAX,
+                          description="The new password, exactly as set in the range")
+
+
 class RotateOut(BaseModel):
     account: RangeCredentialOut
     applies: Literal["in_guest", "next_build"] = Field(
@@ -107,7 +118,8 @@ def account_out(r: RangeCredential, pending: set[str]) -> RangeCredentialOut:
     return RangeCredentialOut(
         id=r.id, machine=r.machine, username=r.username, role=r.role, source=r.source or "declared",
         student_visible=r.student_visible, generated=r.generated, scenario=bool(r.scenario), applied=r.applied,
-        setup_status=service.setup_status(r, pending), rotated_at=r.rotated_at, pending_change=r.pending,
+        setup_status=service.setup_status(r, pending), rotated_at=r.rotated_at, generic=service.is_generic(r),
+        pending_change=r.pending,
         notes=r.notes or "")
 
 
@@ -248,3 +260,37 @@ def settle_range_credential(
     db.commit()
     db.refresh(row)
     return account_out(row, service.setup_pending_machines(rng))
+
+
+@router.post(
+    "/{range_id}/credentials/{credential_id}/record",
+    response_model=RangeCredentialOut,
+    responses={
+        403: {"description": "The caller's role sees no range credentials (observers)"},
+        404: {"description": "No such range or account the caller may see"},
+        409: {"description": "A staff account, one not set yet, or one with a change still pending"},
+    },
+)
+def record_range_credential(
+    body: RecordIn,
+    range_id: uuid.UUID = Path(...),
+    credential_id: uuid.UUID = Path(...),
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(require_permission(Permission.RANGE_READ)),
+) -> RangeCredentialOut:
+    """Record the password a Student changed a Student account to inside the range, so
+    instructors and the helpdesk can still sign in to help (ADR 0022 §4). **Permission:
+    range:read**, then as the list: a Student for an account handed to them on a range they
+    take part in, staff for any Student-visible account. Nothing changes in the guests. A
+    rebuild or reset puts the template's password back. Audited (``range_credential_record``),
+    never the password."""
+    scope = service.access_scope(user)
+    found: dict = {}
+    rng = service.readable_range(db, range_id, user, scope, found)
+    row = service.account(db, rng, credential_id, scope)
+    context = (found.get("participation") or {}) if scope == service.STUDENT else {}
+    service.record(db, rng, row, body.password, user, scope, context)
+    db.commit()
+    db.refresh(row)
+    pending = service.setup_pending_machines(rng) if scope == service.ALL else set()
+    return account_out(row, pending)

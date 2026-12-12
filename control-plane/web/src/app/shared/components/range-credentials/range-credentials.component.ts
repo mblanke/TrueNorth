@@ -25,6 +25,7 @@ const MASK = '••••••••••';
  * The list carries no password. Each password is fetched only when the person reveals or
  * copies it (`POST .../reveal`, one audit row per reveal) and is forgotten when hidden.
  * Admins (`range:credentials_rotate`) can give an account a new password, with a reason.
+ * Anyone shown a Student account can record a password changed inside the range (ADR 0022).
  */
 @Component({
   selector: 'tn-range-credentials',
@@ -43,7 +44,12 @@ const MASK = '••••••••••';
           @if (staff()) {
             Every account on this range's machines. Passwords are generated for this range; each one you reveal is recorded in the audit log.
           } @else {
-            The accounts handed to you for these machines. They change when the range is reset or rebuilt.
+            The accounts handed to you for these machines.
+            @if (anyGeneric()) {
+              Accounts marked "Site login" use the same password on every range. If you change one inside the range, record the new password here so your instructor can still sign in. A reset or rebuild puts the site login back.
+            } @else {
+              They change when the range is reset or rebuilt.
+            }
           }
         </p>
 
@@ -76,6 +82,11 @@ const MASK = '••••••••••';
                       @if (staff() && a.source === 'implicit') {
                         <span class="badge info" matTooltip="A built-in login of the machine's golden template. TrueNorth gives it a password generated for this range, so the template password no longer works.">
                           Staff login
+                        </span>
+                      }
+                      @if (a.generic) {
+                        <span class="badge info" matTooltip="The site's generic Student login (ADR 0022): the same password on every range. A reset or rebuild puts it back.">
+                          Site login
                         </span>
                       }
                       @if (staff() && a.scenario) {
@@ -117,6 +128,13 @@ const MASK = '••••••••••';
                               [attr.aria-label]="'Copy password of ' + a.username + ' on ' + a.machine">
                         <mat-icon>content_copy</mat-icon>
                       </button>
+                      @if (canRecord(a)) {
+                        <button mat-icon-button (click)="record(a)" [disabled]="busy() === a.id"
+                                matTooltip="I changed this password in the range: record the new one"
+                                [attr.aria-label]="'Record a new password for ' + a.username + ' on ' + a.machine">
+                          <mat-icon>edit</mat-icon>
+                        </button>
+                      }
                       @if (canRotate() && a.generated && !a.scenario && !a.pending_change) {
                         <button mat-icon-button (click)="rotate(a)" [disabled]="busy() === a.id" matTooltip="Give it a new password"
                                 [attr.aria-label]="'Rotate password of ' + a.username + ' on ' + a.machine">
@@ -187,6 +205,8 @@ export class RangeCredentialsComponent {
   readonly shown = computed(() => this.source() !== null
     && (this.isLab() || this.staff() || this.auth.user()?.role === 'student'));
   readonly title = computed(() => (this.staff() ? 'Credentials' : 'Your accounts'));
+  /** Whether any listed account is the site's generic Student login (ADR 0022). */
+  readonly anyGeneric = computed(() => (this.accounts() ?? []).some(a => a.generic));
 
   readonly accounts = signal<RangeCredential[] | null>(null);
   readonly loading = signal(false);
@@ -285,6 +305,40 @@ export class RangeCredentialsComponent {
           ? (res.dispatched ? 'New password issued; it is being set on the machine'
             : 'New password issued, but the task queue was not reachable: rotate again later')
           : 'New password issued; the next build sets it');
+      },
+      error: (err: unknown) => {
+        this.busy.set(null);
+        this.notify.error(describe(err, this.staff()));
+      },
+    });
+  }
+
+  /** The site's generic Student login on a range (not a lab page), set by the build, no change pending. */
+  canRecord(a: RangeCredential): boolean {
+    return !this.isLab() && !!a.generic && a.applied && !a.pending_change;
+  }
+
+  /**
+   * ADR 0022 §4: the person changed a Student account's password inside the range and records
+   * the new one, so instructors and the helpdesk can still sign in. Audited server-side.
+   */
+  record(a: RangeCredential): void {
+    const source = this.source();
+    if (!source || source.kind !== 'range') return;
+    const password = window.prompt(
+      `New password of ${a.username} on ${a.machine}, exactly as you set it in the range:`) ?? '';
+    if (!password) return;
+    if (window.prompt('Type the same password again, to be sure it is recorded right:') !== password) {
+      this.notify.error('The two entries differ: nothing was recorded');
+      return;
+    }
+    this.busy.set(a.id);
+    this.api.record(source.rangeId, a.id, password).subscribe({
+      next: updated => {
+        this.busy.set(null);
+        this.forget(a.id);
+        this.accounts.update(list => (list ?? []).map(x => (x.id === a.id ? updated : x)));
+        this.notify.success('New password recorded');
       },
       error: (err: unknown) => {
         this.busy.set(null);

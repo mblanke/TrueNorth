@@ -1158,6 +1158,14 @@ Two vault settings cover machines with no declared account:
   account fails at deploy with "no install login".
 - `vault_range_default_password`: **ignored** since ADR 0013 (no site-wide range password);
   preflight says so when it is set.
+- `vault_range_student_password` (ADR 0022), rendered as `RANGE_STUDENT_PASSWORD` (API only):
+  the generic password of every Student account a range template hands out (`student`,
+  `student2`, `analyst`, ...), the same on every range. Students see it on their range page;
+  it is in the staff range wiki page. Staff accounts keep per-range passwords. 12-64
+  characters of letters, digits and `- _ . ! # % + =`, three character classes, never a
+  template build password, and not containing `student` or `analyst` (Windows refuses a
+  password containing the account name; that account then gets a per-range one). Empty:
+  per-range passwords for Students too. Preflight checks it.
 
 None of them is logged; they reach `.env.production` single-quoted (preflight refuses a
 quote or a newline).
