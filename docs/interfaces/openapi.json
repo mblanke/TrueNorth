@@ -19361,6 +19361,12 @@
             "title": "Generated",
             "type": "boolean"
           },
+          "generic": {
+            "default": false,
+            "description": "The site's generic Student login (ADR 0022): the same password on every range; a Student may change it and record the new one",
+            "title": "Generic",
+            "type": "boolean"
+          },
           "id": {
             "description": "The account's id: POST .../credentials/{id}/reveal shows its password",
             "format": "uuid",
@@ -20477,6 +20483,22 @@
           "qualifications_earned"
         ],
         "title": "ReadinessSummaryOut",
+        "type": "object"
+      },
+      "RecordIn": {
+        "properties": {
+          "password": {
+            "description": "The new password, exactly as set in the range",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "RecordIn",
         "type": "object"
       },
       "RegistrationApproveIn": {
@@ -50482,6 +50504,84 @@
           }
         ],
         "summary": "Get Range Credentials",
+        "tags": [
+          "ranges"
+        ]
+      }
+    },
+    "/ranges/{range_id}/credentials/{credential_id}/record": {
+      "post": {
+        "description": "Record the password a Student changed a Student account to inside the range, so\ninstructors and the helpdesk can still sign in to help (ADR 0022 \u00a74). **Permission:\nrange:read**, then as the list: a Student for an account handed to them on a range they\ntake part in, staff for any Student-visible account. Nothing changes in the guests. A\nrebuild or reset puts the template's password back. Audited (``range_credential_record``),\nnever the password.",
+        "operationId": "record_range_credential_ranges__range_id__credentials__credential_id__record_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "range_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Range Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Credential Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RangeCredentialOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller's role sees no range credentials (observers)"
+          },
+          "404": {
+            "description": "No such range or account the caller may see"
+          },
+          "409": {
+            "description": "A staff account, one not set yet, or one with a change still pending"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record Range Credential",
         "tags": [
           "ranges"
         ]

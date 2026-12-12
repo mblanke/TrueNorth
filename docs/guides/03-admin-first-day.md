@@ -226,6 +226,18 @@ stamp. There is no separate pin button. Each VM records which build it got.
 **Porting images from the test site** to this site, and pruning old host copies:
 [06-operations-runbook.md](06-operations-runbook.md).
 
+**The Students' range password** (ADR 0022). Students sign in to TrueNorth with their own
+account. Inside an exercise range they use the accounts the range template hands them
+(`student`, `student2`, `analyst`). Set `vault_range_student_password` in the installer vault
+to give all of those the same password on every range, then re-run the installer. Students
+see it on their range page, and it is on the range's staff wiki page. Staff accounts
+(Administrator, the Linux build user, firewall and probe logins) keep a password of their own
+per range. A Student who changes the password inside the range records the new one with the
+**edit** button on their accounts panel; a reset or rebuild puts the site password back. Use
+12-64 characters of letters, digits and `- _ . ! # % + =`, not containing `student` or
+`analyst`; preflight refuses anything else. Left empty, every Student account gets its own
+password per range.
+
 ---
 
 ## 6. Enclave and result-transfer trust registry

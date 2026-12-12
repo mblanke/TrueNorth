@@ -123,7 +123,7 @@ class TestCredentials:
         # A self-reported replacement passes, but is never counted or worded as a refusal (issue #248).
         assert (status, summary) == ("pass", "template password refused on 2 VM(s); template password replaced, "
                                              "reported by the appliance, on 1 VM(s) (no login attempt); "
-                                             "1 Student account(s) set with this build's passwords")
+                                             "1 Student account(s) set by this build")
         assert detail["accounts"][0]["rotated_at"] == "2026-10-21T12:00:00+00:00"
         # Which method proved each one is part of the record.
         assert [r["method"] for r in detail["template_login"]] == [None, "guestinfo_ack", "ssh"]
@@ -138,7 +138,7 @@ class TestCredentials:
     def test_an_appliance_proven_over_ssh_says_nothing_about_acknowledgements(self):
         status, summary, _ = evidence.credentials({"vms": [_login("fw01", "rejected", "ssh")]}, [])
         assert (status, summary) == ("pass", "template password refused on 1 VM(s); 0 Student account(s) set "
-                                             "with this build's passwords")
+                                             "by this build")
 
     def test_a_template_password_that_still_works_is_not_safe(self):
         status, summary, _ = evidence.credentials({"vms": [_login("web01", "accepted")]}, [])

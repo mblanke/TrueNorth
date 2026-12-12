@@ -56,6 +56,15 @@ export class RangeCredentialsApiService {
       `${this.base}/ranges/${rangeId}/credentials/${credentialId}/rotate`, { reason });
   }
 
+  /**
+   * Record the password a Student changed a Student account to inside the range (ADR 0022 §4),
+   * so instructors and the helpdesk can still sign in. Nothing changes in the guests; audited.
+   */
+  record(rangeId: string, credentialId: string, password: string): Observable<RangeCredential> {
+    return this.http.post<RangeCredential>(
+      `${this.base}/ranges/${rangeId}/credentials/${credentialId}/record`, { password });
+  }
+
   /** Templates ADR 0013 no longer accepts (template:update; 403 otherwise). */
   templateIssues(): Observable<TemplateIssue[]> {
     return this.http.get<TemplateIssue[]>(`${this.base}/range-credentials/template-issues`);

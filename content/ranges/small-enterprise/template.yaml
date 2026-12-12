@@ -197,10 +197,8 @@ accounts:
   # Domain users (Domain Users, and the TrueNorth Students group whose fine-grained policy
   # locks an account after 5 bad passwords): the Student's own standard account, and a
   # second one for exercises that act on another user's account (a lockout, an access denial).
-  # ADR 0022: Student-visible accounts take the site's generic Student login (installer
-  # setting). How one generic login covers two accounts is not decided yet (proposed: the
-  # second is the generic username with "2", same password; owner question on PR #623).
-  # Until the credential service implements ADR 0022, they are generated per range.
+  # ADR 0022: both take the site's generic Student password (vault_range_student_password)
+  # under these names; without it, a password generated per range.
   - { machine: dc-01, username: student, generate: true, role: user, student_visible: true,
       notes: "Your domain account: sign in to ws-01, ws-02 and ws-03 as RANGE\\student" }
   - { machine: dc-01, username: student2, generate: true, role: user, student_visible: true,

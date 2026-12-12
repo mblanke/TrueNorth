@@ -205,8 +205,9 @@ TEMPLATE_LOGIN_OK = (REFUSED, SELF_REPORTED)
 def credentials(output: dict, accounts: list) -> tuple[str, str, dict]:
     """S3 (#241): the golden template's password must be gone from every VM
     (``vms[].template_login``), and the range's own accounts set: no change pending, every
-    Student-visible account applied by this build (a rebuild gives Students new passwords,
-    so applied means rotated). Scenario accounts keep their authored passwords by design.
+    Student-visible account applied by this build (a rebuild gives a per-range Student
+    account a new password; one with the site's generic Student login, ADR 0022, gets that
+    login set again). Scenario accounts keep their authored passwords by design.
 
     Appliances (pfSense, OPNsense, VyOS; issue #248): ``rejected`` (``method: ssh``) is a
     refused login like any other VM's. ``rejected_self_reported`` (``method:
@@ -251,7 +252,7 @@ def credentials(output: dict, accounts: list) -> tuple[str, str, dict]:
     parts = ([f"template password refused on {refused} VM(s)"] if refused else []) + (
         [f"template password replaced, reported by the appliance, on {reported} VM(s) (no login attempt)"]
         if reported else [])
-    return PASS, "; ".join([*parts, f"{students} Student account(s) set with this build's passwords"]), detail
+    return PASS, "; ".join([*parts, f"{students} Student account(s) set by this build"]), detail
 
 
 TEARDOWN_LISTS = ("deleted", "remaining", "unidentified", "not_checked", "confirmed_deleted", "confirm_skipped", "gaps")

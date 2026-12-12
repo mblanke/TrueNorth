@@ -36,7 +36,7 @@ describe('RangeCredentialsComponent', () => {
   let notify: jasmine.SpyObj<NotificationService>;
 
   async function render(role: UserRole, response: RangeCredentials | HttpErrorResponse = STAFF_VIEW) {
-    api = jasmine.createSpyObj('RangeCredentialsApiService', ['list', 'reveal', 'rotate']);
+    api = jasmine.createSpyObj('RangeCredentialsApiService', ['list', 'reveal', 'rotate', 'record']);
     api.list.and.returnValue(response instanceof HttpErrorResponse
       ? throwError(() => response) : of(response));
     api.reveal.and.callFake((_source, id: string) => {
@@ -127,6 +127,36 @@ describe('RangeCredentialsComponent', () => {
     await render('instructor');
     show();
     expect(button('Rotate password of Administrator on dc01')).toBeUndefined();
+  });
+
+  it("lets a Student record a changed site login, and marks it (ADR 0022)", async () => {
+    const generic = { ...STUDENT_VIEW.accounts[0], generated: false, generic: true };
+    await render('student', { ...STUDENT_VIEW, accounts: [generic] });
+    api.record.and.returnValue(of(generic));
+    spyOn(window, 'prompt').and.returnValue('Mine-Now.123');
+    show();
+    expect(el.textContent).toContain('Site login');
+    expect(el.textContent).toContain('record the new password here');
+    button('Record a new password for analyst on jump01').click();
+    fixture.detectChanges();
+    expect(api.record).toHaveBeenCalledOnceWith('r1', 'c-an', 'Mine-Now.123');
+    expect(notify.success).toHaveBeenCalledWith('New password recorded');
+  });
+
+  it('records nothing when the two entries differ', async () => {
+    const generic = { ...STUDENT_VIEW.accounts[0], generated: false, generic: true };
+    await render('student', { ...STUDENT_VIEW, accounts: [generic] });
+    spyOn(window, 'prompt').and.returnValues('Mine-Now.123', 'Mine-Now.124');
+    show();
+    button('Record a new password for analyst on jump01').click();
+    expect(api.record).not.toHaveBeenCalled();
+    expect(notify.error).toHaveBeenCalledWith('The two entries differ: nothing was recorded');
+  });
+
+  it('offers no record action for a staff account', async () => {
+    await render('admin');
+    show();
+    expect(button('Record a new password for Administrator on dc01')).toBeUndefined();
   });
 
   it('says so when the clipboard refuses', async () => {

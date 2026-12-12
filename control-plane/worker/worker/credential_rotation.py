@@ -159,6 +159,11 @@ def run(range_id: str, *, ids: list[str] | None = None, snapshot_id: str | None 
     # back (its seal, as is) for a change that does not take.
     snapshot = {cid: plain for cid, (plain, _) in recorded.items()}
     revert_to = {cid: sealed for cid, (_, sealed) in recorded.items()}
+    if snapshot_id:
+        # ADR 0022: a generic Student login the restore put back to the snapshot's password
+        # (never generated, so never changed in the guest): the revert that just ran set it.
+        reverted = [r for r in rows if not r["generated"] and r["pending"] and r.get("operation") == operation_id]
+        _settle(range_id, reverted, applied=True, operation_id=operation_id)
     work, notes, undone = plan(range_id, rows, output.get("vms") or [], operation=operation_id,
                                ids=set(ids) if ids else None, snapshot=snapshot)
     for note in notes:
