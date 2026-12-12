@@ -26,6 +26,8 @@ COPY app ./app
 # Helm/k8s, which mounts no checkout, has them; compose no longer mounts them either.
 COPY --from=content catalogue /app/content/catalogue
 COPY --from=content mitre /app/content/mitre
+# The wiki's built-in documentation (app/wiki_seed.py loads it into every tenant at start).
+COPY --from=content wiki /app/content/wiki
 # Release version (release.yml passes the git tag). The API's APP_VERSION constant
 # does not read it yet; TN_VERSION is the interface for that.
 ARG TN_VERSION=dev

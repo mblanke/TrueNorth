@@ -201,6 +201,47 @@ and lists wiki pages whose title or tags share words with the subject. Code:
   up to 45 s.
 - The reply hint is for the staff member to read, not text to send: nothing posts it.
 
+### Built-in documentation
+
+A new install's wiki is not empty: it starts with how-to pages for every audience, written once in
+`content/wiki/` and loaded into each tenant (`app/wiki_seed.py`, issue #571). Five spaces:
+
+| Space | Who reads it | What is in it |
+|---|---|---|
+| Start here | everyone | what TrueNorth Range is, signing in, roles, the menu, words we use, getting help |
+| For Students | everyone | classes, joining a session, consoles, self-serve labs, range logins, progress, results |
+| Running classes | staff | the instructor guide, team exercises, working support tickets, editing the wiki |
+| Administration and operations | staff | first-day setup, day-to-day operation, runbooks, users, support and wiki settings, range credentials |
+| Ranges, exercises and content | staff | range and golden templates, certification, exercises, the authoring studios, content review |
+
+How it loads:
+
+- **At API start, for every tenant** (`WIKI_DOCS_SEED=false` turns it off; `TN_WIKI_DOCS_DIR` points at a
+  different folder). The files ship in the API image (`/app/content/wiki`), as the software catalogue does.
+  Four workers start together, so each tenant is loaded under a Postgres advisory lock.
+- **A tenant created later** gets it at the next API start, or at once from **Wiki → Load built-in
+  documentation** (administrators), which calls `POST /wiki/docs/load` (WIKI_ADMIN, own tenant only).
+- **It never takes your work away.** A page is updated to match the repository only while nobody has
+  edited it (its last editor is still the loader); the update is a new revision, so History keeps the old
+  text. A page someone edited is theirs from then on. A page or space someone deleted is not recreated;
+  an archived space is left alone. If someone already uses a space's address (say `students`), the
+  documentation goes to `students-docs` instead, and its links follow.
+- **Ids are fixed per tenant** (a name-based UUID of the tenant, the space and the page), so a second load
+  finds the same rows and cross-links between built-in pages resolve. A link never points into a space
+  someone deleted or archived, and a page whose parent someone deleted goes to the top level.
+- **It shows where you and the shipped text have parted.** `POST /wiki/docs/load` answers with counts and
+  `kept`: the pages someone edited that now differ from the shipped text (the button says how many). The
+  loader does not replace them; copy what you want from the repository's `content/wiki/`.
+- Inactive tenants are skipped. The spaces list **oldest first** (by name among equals), so a new install
+  shows *Start here* first and a space you add goes to the end.
+- **No host-level detail in the wiki.** Server paths, shell and installer commands, vault names and recovery
+  procedures stay in the repository's runbooks (`docs/runbooks/`, `docs/guides/`): every instructor and range
+  operator reads the staff spaces, and there is no administrator-only space.
+
+Writing or changing a page: see `content/wiki/README.md` (front matter, `wiki:<space>/<page>` links, the
+rules). `tests/api/test_wiki_content.py` fails if a link goes nowhere, a Student's space names a host, an
+address or an environment variable, or any page states a credential.
+
 ## Behaviour worth knowing
 
 - **Edit conflicts.** A page save carries the revision it started from and is a

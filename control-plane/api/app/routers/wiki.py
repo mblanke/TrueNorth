@@ -376,7 +376,9 @@ def list_spaces(
         q = q.filter(WikiSpace.visibility == "all", WikiSpace.system_owned.is_(False))
     if not include_archived or not _staff(user):
         q = q.filter(WikiSpace.is_archived.is_(False))
-    return q.order_by(WikiSpace.name).all()
+    # Oldest first, by name among equals: a new install's built-in spaces list in the order they
+    # were written (Start here first), and a space you add goes to the end.
+    return q.order_by(WikiSpace.created_at, WikiSpace.name).all()
 
 
 @router.post("/spaces", response_model=WikiSpaceOut, status_code=201)

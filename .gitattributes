@@ -29,3 +29,5 @@ Dockerfile  text eol=lf
 *.docx      binary
 *.xlsx      binary
 *.iso       binary
+# The built-in wiki pages: front matter is parsed (app/wiki_seed.py), keep LF on every platform
+content/wiki/** text eol=lf

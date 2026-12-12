@@ -1,5 +1,29 @@
 # Agent work log
 
+## 2026-11-30 — Mac — built-in wiki documentation (#571)
+
+- **Done:** the wiki now starts with 89 pages in five spaces (Start here and For Students for
+  everyone; Running classes, Administration and operations, Ranges exercises and content for staff).
+  Source `content/wiki/`, loaded into every tenant at API start by `app/wiki_seed.py`
+  (`WIKI_DOCS_SEED=false` off; `TN_WIKI_DOCS_DIR`), and `POST /wiki/docs/load` plus a **Load built-in
+  documentation** button on the wiki page for a tenant created later. Never overwrites a page a person
+  edited, never recreates one they deleted; updates are new revisions. Image ships the pages (Dockerfile COPY).
+- **Rules the tests enforce** (`tests/api/test_wiki_content.py`): Student spaces name no host, address,
+  environment variable or repo path; no page states a credential; **no host-level operating detail in any
+  page** (server paths, shell/installer commands, vault names, break-glass): every instructor and range
+  operator reads the staff spaces and there is no administrator-only space, so those stay in `docs/runbooks`;
+  pages for everyone never link to staff spaces; one paragraph is one source line (the viewer breaks on
+  every newline). The adversarial review found the host-level detail, the dead Student links, CRLF and
+  deleted-slug failures; all fixed.
+- **Open question for the owner:** "range default credentials can be in the repo". Main has none: ADR 0013
+  §3 gives every range unique generated passwords, shown on the Credentials panel (audited), and says no
+  credentials in wiki pages; no literal range password exists in the repo. The pages describe that. If the
+  owner wants fixed documented defaults instead, that reverses ADR 0013 §3 (a provisioning change with its
+  own issue and ADR), not a wiki edit.
+- **Known drift:** `docs/guides/04-instructor-guide.md` §12 still says a Student's detection can earn
+  credit automatically; ADR 0020 and the code say instructors judge. The wiki pages follow the ADR.
+- **Next step:** PR for #571 after the gate; then the owner's answer on credentials.
+
 ## 2026-11-16 — Mac — last-mile plan, rc20 failed, rc21 published
 
 - **Done:** audit #443 fixes merged (#482, #489-#496); rc20 tagged but its Release failed on a
