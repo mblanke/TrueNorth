@@ -475,15 +475,22 @@ class GuestSession:
         spec = vim.vm.guest.ProcessManager.ProgramSpec(programPath=program, arguments=arguments)
         return self._pm.StartProgramInGuest(vm=self.vm, auth=self._auth(), spec=spec)
 
-    def _guest_up(self) -> bool:
-        """VMware Tools runs and reports guest operations ready: a login fault now is about
-        the login, not about the guest being down."""
+    def _tools_state(self) -> tuple[str, object]:
+        """(``toolsRunningStatus``, ``guestOperationsReady``) as vCenter reports them now;
+        ``("unreadable", None)`` when the read fails."""
         try:
             g = getattr(self.vm, "guest", None)
-            return (str(getattr(g, "toolsRunningStatus", "")) == "guestToolsRunning"
-                    and bool(getattr(g, "guestOperationsReady", False)))
-        except Exception:  # noqa: BLE001 — a state that cannot be read is not "up"
-            return False
+            return str(getattr(g, "toolsRunningStatus", "")), getattr(g, "guestOperationsReady", None)
+        except Exception:  # noqa: BLE001 — logged as unreadable, never raised mid-promotion
+            return "unreadable", None
+
+    @staticmethod
+    def _tools_known_down(state: tuple[str, object]) -> bool:
+        """VMware Tools reads as not running: a login fault now is about the guest being down,
+        not about the login. Only a status that says so counts as down: on the work site
+        (2026-12-14) a forest promotion's login-fault streak went uncounted under a stricter
+        test (Tools running and guest operations ready) and the run timed out on a working DC."""
+        return state[0] not in ("guestToolsRunning", "unreadable")
 
     def run(self, cmd: GuestCommand, deadline: float, *, auth_lost_after: float | None = None,
             auth_lost_by: float | None = None, auth_lost_stop: float | None = None) -> tuple[str, int | None]:
@@ -491,8 +498,8 @@ class GuestSession:
         exit code). ``listing_faults`` then counts, by fault type, the listings that failed.
 
         A failed listing is a transient guest-ops hiccup that the deadline bounds. With
-        ``auth_lost_after`` (seconds), a streak of login faults (``login_fault``, while Tools
-        runs; at least ``AUTH_LOST_MIN_FAULTS``; no listing in between that worked) returns
+        ``auth_lost_after`` (seconds), a streak of login faults (``login_fault``, unless Tools
+        reads as not running; at least ``AUTH_LOST_MIN_FAULTS``; no listing in between that worked) returns
         ``("auth_lost", None)`` once it has lasted that long, or at ``auth_lost_by`` (default
         ``deadline``) if that comes first: the command took the login away (a domain
         controller promotion converts the local SAM). Short of ``auth_lost_stop`` the streak
@@ -508,6 +515,7 @@ class GuestSession:
         by = deadline if auth_lost_by is None else auth_lost_by
         lost_since: float | None = None  # first login fault since the last listing that worked
         faults = 0
+        logged_state: tuple[str, object] | None = None
         while True:
             try:
                 procs = self._pm.ListProcessesInGuest(vm=self.vm, auth=self._auth(), pids=[pid])
@@ -516,12 +524,18 @@ class GuestSession:
                 procs = []
                 kind = type(exc).__name__
                 self.listing_faults[kind] = self.listing_faults.get(kind, 0) + 1
-                if auth_lost_after is not None and login_fault(exc) and self._guest_up():
-                    if lost_since is None:
-                        lost_since = self._clock()
-                        logger.warning("%s: guest login refused while %s runs (%s)",
-                                       getattr(self.vm, "name", ""), cmd.label, kind)
-                    faults += 1
+                if auth_lost_after is not None and login_fault(exc):
+                    state = self._tools_state()
+                    counted = not self._tools_known_down(state)
+                    if state != logged_state:  # each change of Tools state during the streak
+                        logged_state = state
+                        logger.warning("%s: guest login refused while %s runs (%s; tools %s, guest operations "
+                                       "ready %s; %s)", getattr(self.vm, "name", ""), cmd.label, kind, state[0],
+                                       state[1], "counted" if counted else "not counted: Tools is down")
+                    if counted:
+                        if lost_since is None:
+                            lost_since = self._clock()
+                        faults += 1
             if procs and procs[0].endTime is not None:
                 code = procs[0].exitCode
                 return ("ok" if code in cmd.ok_codes else "failed"), code

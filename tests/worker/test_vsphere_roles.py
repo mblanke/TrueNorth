@@ -236,7 +236,7 @@ class PromotingOps:
         self.terminated.append(pid)
 
 
-def _promoting(tools_down_when_lost=False, **kw):
+def _promoting(tools_down_when_lost=False, ops_not_ready_when_lost=False, **kw):
     clock = [0.0]
     ops = PromotingOps(clock, **kw)
     vm = SimpleNamespace(name="dc01", guest=SimpleNamespace(
@@ -261,6 +261,8 @@ def _promoting(tools_down_when_lost=False, **kw):
             tools(True)
         elif ops.up_at is None:
             tools(not (tools_down_when_lost and ops.lost()))
+            if ops_not_ready_when_lost and ops.lost():
+                vm.guest.guestOperationsReady = False  # Tools still runs (work site 2026-12-14)
 
     vm.RebootGuest = reboot_guest
     s = guest.GuestSession(SimpleNamespace(guestOperationsManager=ops), vm, guest.windows_credentials(),
@@ -279,6 +281,29 @@ def test_lost_login_during_promotion_reboots_after_the_settle_window_and_verifie
     assert "DomainRole" in ops.scripts[-1]
     assert ops.terminated == []  # the promotion was never killed
     assert clock[0] < 1800
+
+
+def test_lost_login_while_tools_runs_but_reports_guest_operations_not_ready_still_reboots():
+    # Work site 2026-12-14: the streak never counted, the run timed out, the DC was fine.
+    s, ops, _ = _promoting(role=5, boot=240, ops_not_ready_when_lost=True)
+    out = roles.install(s, _dc(ad_forest_root=True), 1800, grace_until=3000)
+    assert out["ad-ds"]["status"] == "ok", out["ad-ds"]
+    assert ops.reboots == 2 and ops.terminated == []
+
+
+def test_each_tools_state_seen_during_a_login_fault_streak_is_logged_once(caplog):
+    caplog.set_level("WARNING")
+    s, _, _ = _promoting(tools_down_when_lost=True, lose_after=0.0)
+    roles.install(s, _dc(ad_forest_root=True), 1800)
+    lines = [r.getMessage() for r in caplog.records if "guest login refused" in r.getMessage()]
+    assert len(lines) == len(set(lines)) == 2  # Tools still up at the first fault, then down: once each
+    assert "tools guestToolsNotRunning" in lines[1] and "not counted" in lines[1]
+    caplog.clear()
+    s, _, _ = _promoting(role=5, boot=240, ops_not_ready_when_lost=True)
+    roles.install(s, _dc(ad_forest_root=True), 1800, grace_until=3000)
+    lines = [r.getMessage() for r in caplog.records if "guest login refused" in r.getMessage()]
+    assert lines and all("counted" in x and "not counted" not in x for x in lines)
+    assert any("guest operations ready False" in x for x in lines)
 
 
 def test_lost_login_then_a_guest_that_is_no_dc_fails_ad_ds():
@@ -423,7 +448,7 @@ def test_the_budget_end_stops_the_wait_whatever_the_streak_age():
     assert clock[0] <= 1005 and s.auth_lost_for < guest.AUTH_LOST_MIN_AGE
 
 
-def test_a_guest_whose_state_cannot_be_read_counts_as_not_up():
+def test_a_guest_whose_state_cannot_be_read_is_not_taken_as_down():
     s, _, _ = _promoting()
 
     class Broken:
@@ -432,4 +457,5 @@ def test_a_guest_whose_state_cannot_be_read_counts_as_not_up():
             raise RuntimeError("vCenter session dropped")
 
     s.vm.guest = Broken()
-    assert s._guest_up() is False
+    assert s._tools_state() == ("unreadable", None)
+    assert s._tools_known_down(s._tools_state()) is False
