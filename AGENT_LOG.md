@@ -577,3 +577,16 @@
   same steps and was not listed: ask the owner.
 - Next: the follow-up PR for ADR 0022; site checks in runbook §7.5.
 
+
+## 2026-12-15 (Mac) — rc27 installed on the work host; forest-promotion fix #632; rc28 pending
+- Merged #630 (forest promotion counts login faults unless Tools reads down), cut and installed
+  v1.2.0-rc27 on the work host (release verified offline: sums + cosign).
+- C211 rebuild on rc27: during Install-ADDSForest the DC stopped VMware Tools while powered on, so
+  #630 still left the faults uncounted; vCenter also refuses a guest restart with Tools down. A
+  manual hard reset recovered it and that build ended ready, so it is not evidence and is not
+  certified.
+- #632 merged: count unless the VM is powered off; reset the VM when the guest restart is refused
+  with Tools down (forest step only). Adversarial review drove the reset fallback. #633 = rc28 notes.
+- Main CI on #633's merge failed only on a GitHub API rate limit in packer init; re-run pending.
+- Next: tag rc28 once main CI is green, then at the office install rc28, destroy the rc27 C211
+  range, rebuild, certify (owner's local checklist NEXT-VISIT-rc28.md). Issue #629 still open.
