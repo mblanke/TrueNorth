@@ -1,6 +1,6 @@
 # 02 — Install guide
 
-Version: 1.2 · Applies to: v1.2.0-rc25 · Last reviewed: 2026-11-30
+Version: 1.2 · Applies to: v1.2.0-rc28 · Last reviewed: 2026-12-15
 
 **For:** the person installing TrueNorth (the owner or another team).
 **Before you start:** every item on the [01 — Site prerequisites](01-site-prerequisites.md)

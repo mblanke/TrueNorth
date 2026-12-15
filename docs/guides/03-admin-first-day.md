@@ -1,6 +1,6 @@
 # 03 — Administrator: your first day
 
-Version: 1.2 · Applies to: v1.2.0-rc25 · Last reviewed: 2026-11-30
+Version: 1.2 · Applies to: v1.2.0-rc28 · Last reviewed: 2026-12-15
 
 For the administrator of a freshly installed TrueNorth Range site. It starts after the
 installer has finished ([02-install-guide.md](02-install-guide.md)) and ends when instructors

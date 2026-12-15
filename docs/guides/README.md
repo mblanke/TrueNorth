@@ -1,6 +1,6 @@
 # TrueNorth guides (v1.2.0)
 
-Version: 1.2 · Applies to: v1.2.0-rc25 · Last reviewed: 2026-11-30
+Version: 1.2 · Applies to: v1.2.0-rc28 · Last reviewed: 2026-12-15
 
 The guides for people who install, run and use TrueNorth, one per role. Read them in this
 order; each ends with a one-page checklist to print.
