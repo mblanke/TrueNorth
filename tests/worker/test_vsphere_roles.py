@@ -248,6 +248,16 @@ def _promoting(tools_down_when_lost=False, ops_not_ready_when_lost=False, **kw):
         vm.guest.guestOperationsReady = up
 
     def reboot_guest():  # the reboot ends the promotion; the login works again once it is up
+        if vm.guest.toolsRunningStatus != "guestToolsRunning":  # vCenter refuses it (work site 2026-12-15)
+            raise vim.fault.ToolsUnavailable()
+        restart()
+
+    def reset_vm():  # a hard reset needs no Tools
+        ops.resets += 1
+        restart()
+        return SimpleNamespace(info=SimpleNamespace(state="success"))
+
+    def restart():
         ops.reboot_times.append(clock[0])
         ops.lost_at = None
         boot = ops.boot[ops.reboots - 1] if isinstance(ops.boot, tuple) else ops.boot
@@ -265,6 +275,8 @@ def _promoting(tools_down_when_lost=False, ops_not_ready_when_lost=False, **kw):
                 vm.guest.guestOperationsReady = False  # Tools still runs (work site 2026-12-14)
 
     vm.RebootGuest = reboot_guest
+    vm.ResetVM_Task = reset_vm
+    ops.resets = 0
     s = guest.GuestSession(SimpleNamespace(guestOperationsManager=ops), vm, guest.windows_credentials(),
                            poll=5, clock=lambda: clock[0], sleep=sleep)
     return s, ops, clock
@@ -293,11 +305,11 @@ def test_lost_login_while_tools_runs_but_reports_guest_operations_not_ready_stil
 
 def test_each_tools_state_seen_during_a_login_fault_streak_is_logged_once(caplog):
     caplog.set_level("WARNING")
-    s, _, _ = _promoting(tools_down_when_lost=True, lose_after=0.0)
-    roles.install(s, _dc(ad_forest_root=True), 1800)
+    s, _, _ = _promoting(role=5, boot=240, tools_down_when_lost=True)
+    roles.install(s, _dc(ad_forest_root=True), 1800, grace_until=3000)
     lines = [r.getMessage() for r in caplog.records if "guest login refused" in r.getMessage()]
-    assert len(lines) == len(set(lines)) == 2  # Tools still up at the first fault, then down: once each
-    assert "tools guestToolsNotRunning" in lines[1] and "not counted" in lines[1]
+    assert lines and len(lines) == len(set(lines))  # each state once
+    assert any("tools guestToolsNotRunning" in x for x in lines) and all("; counted" in x for x in lines)
     caplog.clear()
     s, _, _ = _promoting(role=5, boot=240, ops_not_ready_when_lost=True)
     roles.install(s, _dc(ad_forest_root=True), 1800, grace_until=3000)
@@ -373,8 +385,34 @@ def test_faults_that_are_not_about_the_login_never_trigger_a_reboot():
     assert ops.reboots == 1
 
 
-def test_login_faults_while_tools_is_down_are_not_counted():
-    s, ops, _ = _promoting(tools_down_when_lost=True, lose_after=0.0)
+def test_login_faults_while_tools_is_down_but_the_vm_is_on_reboot_and_verify_the_dc():
+    # Work site 2026-12-15: the promotion stopped VMware Tools in the guest; the VM stayed on.
+    s, ops, _ = _promoting(role=5, boot=240, tools_down_when_lost=True)
+    s.vm.runtime = SimpleNamespace(powerState="poweredOn")
+    out = roles.install(s, _dc(ad_forest_root=True), 1800, grace_until=3000)
+    assert out["ad-ds"]["status"] == "ok", out["ad-ds"]
+    assert ops.reboots == 2 and ops.terminated == []
+    assert ops.resets == 1  # the guest restart was refused (Tools down), so the VM was reset
+
+
+def test_a_refused_restart_with_tools_running_is_reported_not_reset():
+    s, ops, _ = _promoting(role=5, boot=240)
+    first = s.vm.RebootGuest
+
+    def refuse_after_the_promotion():
+        if ops.forest_started is None:
+            return first()  # the features' restart
+        raise RuntimeError("host busy")
+
+    s.vm.RebootGuest = refuse_after_the_promotion
+    out = roles.install(s, _dc(ad_forest_root=True), 1800, grace_until=3000)
+    assert out["ad-ds"]["status"] == "failed" and "restarting the guest: host busy" in out["ad-ds"]["detail"]
+    assert ops.resets == 0
+
+
+def test_login_faults_while_the_vm_is_off_are_not_counted():
+    s, ops, _ = _promoting(lose_after=0.0)
+    s.vm.runtime = SimpleNamespace(powerState="poweredOff")
     out = roles.install(s, _dc(ad_forest_root=True), 1800)
     assert out["ad-ds"]["status"] == "failed" and "timeout" in out["ad-ds"]["detail"]
     assert ops.reboots == 1
@@ -457,5 +495,5 @@ def test_a_guest_whose_state_cannot_be_read_is_not_taken_as_down():
             raise RuntimeError("vCenter session dropped")
 
     s.vm.guest = Broken()
-    assert s._tools_state() == ("unreadable", None)
-    assert s._tools_known_down(s._tools_state()) is False
+    assert s._tools_state() == ("unreadable", None, "unreadable")
+    assert s._vm_known_off(s._tools_state()) is False
