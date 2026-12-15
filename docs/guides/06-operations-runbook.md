@@ -1,6 +1,6 @@
 # 06 — Operations runbook
 
-Version: 1.2 · Applies to: v1.2.0-rc25 · Last reviewed: 2026-11-30
+Version: 1.2 · Applies to: v1.2.0-rc28 · Last reviewed: 2026-12-15
 
 **For:** whoever runs TrueNorth after it is installed: the platform administrator and the
 range operators who look after the VM, vCenter and the network.

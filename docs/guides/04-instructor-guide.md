@@ -1,6 +1,6 @@
 # 04 — Instructor guide: running a class end to end
 
-Version: 1.2 · Applies to: v1.2.0-rc25 · Last reviewed: 2026-11-30
+Version: 1.2 · Applies to: v1.2.0-rc28 · Last reviewed: 2026-12-15
 
 For instructors (and the assistants and observers on their classes). It follows one class
 from creation to close-out. The site must already be set up by an administrator
