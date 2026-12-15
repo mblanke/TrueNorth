@@ -475,22 +475,25 @@ class GuestSession:
         spec = vim.vm.guest.ProcessManager.ProgramSpec(programPath=program, arguments=arguments)
         return self._pm.StartProgramInGuest(vm=self.vm, auth=self._auth(), spec=spec)
 
-    def _tools_state(self) -> tuple[str, object]:
-        """(``toolsRunningStatus``, ``guestOperationsReady``) as vCenter reports them now;
-        ``("unreadable", None)`` when the read fails."""
+    def _tools_state(self) -> tuple[str, object, str]:
+        """(``toolsRunningStatus``, ``guestOperationsReady``, ``runtime.powerState``) as vCenter
+        reports them now; ``("unreadable", None, "unreadable")`` when the read fails."""
         try:
             g = getattr(self.vm, "guest", None)
-            return str(getattr(g, "toolsRunningStatus", "")), getattr(g, "guestOperationsReady", None)
+            power = str(getattr(getattr(self.vm, "runtime", None), "powerState", ""))
+            return str(getattr(g, "toolsRunningStatus", "")), getattr(g, "guestOperationsReady", None), power
         except Exception:  # noqa: BLE001 — logged as unreadable, never raised mid-promotion
-            return "unreadable", None
+            return "unreadable", None, "unreadable"
 
     @staticmethod
-    def _tools_known_down(state: tuple[str, object]) -> bool:
-        """VMware Tools reads as not running: a login fault now is about the guest being down,
-        not about the login. Only a status that says so counts as down: on the work site
-        (2026-12-14) a forest promotion's login-fault streak went uncounted under a stricter
-        test (Tools running and guest operations ready) and the run timed out on a working DC."""
-        return state[0] not in ("guestToolsRunning", "unreadable")
+    def _vm_known_off(state: tuple[str, object, str]) -> bool:
+        """The VM reads as powered off or suspended: a login fault now is about the VM, not the
+        login. Tools is not asked: on the work site a forest promotion stopped VMware Tools in
+        the guest (2026-12-15: powered on, Tools not running for 15+ min) and, before that,
+        guest operations read not ready (2026-12-14); both times the streak went uncounted and
+        the run timed out on a working DC. The promotion runs with -NoRebootOnCompletion, so a
+        powered-on guest is not rebooting."""
+        return state[2] in ("poweredOff", "suspended")
 
     def run(self, cmd: GuestCommand, deadline: float, *, auth_lost_after: float | None = None,
             auth_lost_by: float | None = None, auth_lost_stop: float | None = None) -> tuple[str, int | None]:
@@ -498,8 +501,8 @@ class GuestSession:
         exit code). ``listing_faults`` then counts, by fault type, the listings that failed.
 
         A failed listing is a transient guest-ops hiccup that the deadline bounds. With
-        ``auth_lost_after`` (seconds), a streak of login faults (``login_fault``, unless Tools
-        reads as not running; at least ``AUTH_LOST_MIN_FAULTS``; no listing in between that worked) returns
+        ``auth_lost_after`` (seconds), a streak of login faults (``login_fault``, unless the VM
+        reads as powered off; at least ``AUTH_LOST_MIN_FAULTS``; no listing in between that worked) returns
         ``("auth_lost", None)`` once it has lasted that long, or at ``auth_lost_by`` (default
         ``deadline``) if that comes first: the command took the login away (a domain
         controller promotion converts the local SAM). Short of ``auth_lost_stop`` the streak
@@ -515,7 +518,7 @@ class GuestSession:
         by = deadline if auth_lost_by is None else auth_lost_by
         lost_since: float | None = None  # first login fault since the last listing that worked
         faults = 0
-        logged_state: tuple[str, object] | None = None
+        logged_state: tuple[str, object, str] | None = None
         while True:
             try:
                 procs = self._pm.ListProcessesInGuest(vm=self.vm, auth=self._auth(), pids=[pid])
@@ -526,12 +529,13 @@ class GuestSession:
                 self.listing_faults[kind] = self.listing_faults.get(kind, 0) + 1
                 if auth_lost_after is not None and login_fault(exc):
                     state = self._tools_state()
-                    counted = not self._tools_known_down(state)
-                    if state != logged_state:  # each change of Tools state during the streak
+                    counted = not self._vm_known_off(state)
+                    if state != logged_state:  # each change of Tools or power state during the streak
                         logged_state = state
                         logger.warning("%s: guest login refused while %s runs (%s; tools %s, guest operations "
-                                       "ready %s; %s)", getattr(self.vm, "name", ""), cmd.label, kind, state[0],
-                                       state[1], "counted" if counted else "not counted: Tools is down")
+                                       "ready %s, power %s; %s)", getattr(self.vm, "name", ""), cmd.label, kind,
+                                       state[0], state[1], state[2],
+                                       "counted" if counted else "not counted: the VM is off")
                     if counted:
                         if lost_since is None:
                             lost_since = self._clock()

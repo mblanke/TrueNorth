@@ -166,6 +166,20 @@ def reboot(session: guest.GuestSession, deadline: float) -> None:
     session.wait_ready(deadline)
 
 
+def reset(session: guest.GuestSession, deadline: float) -> None:
+    """Hard-reset the VM, then wait until guest operations work again. Only after a forest
+    promotion that stopped VMware Tools in the guest: vCenter then refuses a guest restart
+    ("VMware Tools is not running", work site 2026-12-15) and the guest stays that way."""
+    task = session.vm.ResetVM_Task()
+    while str(getattr(getattr(task, "info", None), "state", "")) not in ("success", "error"):
+        if session._clock() >= deadline:
+            raise TimeoutError("the VM reset did not finish before the deadline")
+        session._sleep(session._poll)
+    if str(task.info.state) == "error":
+        raise RuntimeError(getattr(getattr(task.info, "error", None), "msg", None) or "the VM reset failed")
+    session.wait_ready(deadline)
+
+
 def dc_check(session: guest.GuestSession, deadline: float) -> str:
     """After the promotion's reboot: "" when the guest says it is a domain controller
     (DomainRole 4 or 5), else why ``ad-ds`` failed."""
@@ -238,11 +252,18 @@ def install(session: guest.GuestSession, vm_def: dict, deadline: float, reboot_f
                 logger.info("%s: guest login lost during Install-ADDSForest; rebooting to finish the promotion",
                             getattr(session.vm, "name", ""))
                 try:
-                    reboot_fn(session, limit)
+                    try:
+                        reboot_fn(session, limit)
+                    except Exception:  # noqa: BLE001 — a refused guest restart with Tools down: reset instead
+                        if session._tools_state()[0] == "guestToolsRunning":
+                            raise
+                        logger.warning("%s: guest restart refused with VMware Tools down after Install-ADDSForest; "
+                                       "resetting the VM", getattr(session.vm, "name", ""))
+                        reset(session, limit)
                 except Exception as exc:  # noqa: BLE001 — named for what it is, then reported on ad-ds
                     reason = getattr(exc, "msg", None) or str(exc) or type(exc).__name__
                     return mark("failed", f"guest login lost during Install-ADDSForest (the promotion converts the "
-                                          f"local SAM); after the reboot: {reason}"[:300], ["ad-ds"])
+                                          f"local SAM); restarting the guest: {reason}"[:300], ["ad-ds"])
             else:
                 reboot_fn(session, limit)
             failure = dc_check(session, limit)
