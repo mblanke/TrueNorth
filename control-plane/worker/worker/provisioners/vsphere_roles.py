@@ -52,13 +52,18 @@ REBOOT_GRACE = 120  # seconds to see VMware Tools drop after a reboot request
 # A Windows guest is taken as restarted only once its own uptime is shorter than the time
 # since the reboot request: Tools can blip off as shutdown starts while the old guest still
 # takes logins (work site 2026-12-17: a command started 10 s after the request ran on the
-# old guest, died with it, and was polled for 28 minutes). Each check waits at most
-# UPTIME_CHECK_WAIT; confirming gives up after REBOOT_CONFIRM_WAIT (then as before).
+# old guest, died with it, and was polled for 28 minutes). The uptime is the boot-relative
+# performance counter (not LastBootUpTime, which the clock fix can move), reported as
+# UPTIME_BASE + seconds; any other exit (a script failing as the old guest goes down) is no
+# answer. Each check waits at most UPTIME_CHECK_WAIT; after REBOOT_CONFIRM_WAIT it gives up
+# with a warning and goes on as before.
 UPTIME_CHECK_WAIT = 60
 UPTIME_SLACK = 30
-REBOOT_CONFIRM_WAIT = 900
-UPTIME_SCRIPT = ("$b = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime; "
-                 "exit [int][Math]::Min(((Get-Date) - $b).TotalSeconds, 2000000000)")
+UPTIME_BASE = 100
+REBOOT_CONFIRM_WAIT = 300
+UPTIME_SCRIPT = ("$ErrorActionPreference = 'Stop'; "
+                 "$s = [Diagnostics.Stopwatch]::GetTimestamp() / [Diagnostics.Stopwatch]::Frequency; "
+                 "exit [int](" + str(UPTIME_BASE) + " + [Math]::Min([Math]::Floor($s), 1000000000))")
 # Seconds of unbroken login faults during Install-ADDSForest before the promotion is taken
 # to own the login and the guest is rebooted. The SAM is converted part-way through the
 # promotion, so this also leaves the rest of it time to finish. Not measured on hardware:
@@ -175,15 +180,18 @@ def reboot(session: guest.GuestSession, deadline: float) -> None:
     while session._clock() < grace and not restarted():
         session._sleep(session._poll)
     session.wait_ready(deadline)
-    if not _windows(vm):
+    if getattr(getattr(session, "creds", None), "family", "") != "windows":
         return
     confirm_by = min(deadline, requested + REBOOT_CONFIRM_WAIT)
     while True:
+        uptime = None
         try:
-            _, uptime = session.run(powershell("uptime", UPTIME_SCRIPT, frozenset()),
-                                    min(confirm_by, session._clock() + UPTIME_CHECK_WAIT))
+            _, code = session.run(powershell("uptime", UPTIME_SCRIPT, frozenset()),
+                                  min(confirm_by, session._clock() + UPTIME_CHECK_WAIT))
+            if code is not None and code >= UPTIME_BASE:
+                uptime = code - UPTIME_BASE
         except Exception:  # noqa: BLE001 — the old guest going down mid-check: look again
-            uptime = None
+            pass
         if uptime is not None and uptime <= session._clock() - requested + UPTIME_SLACK:
             return
         if session._clock() >= confirm_by:
@@ -193,14 +201,6 @@ def reboot(session: guest.GuestSession, deadline: float) -> None:
         session._sleep(session._poll)
         session.wait_ready(deadline)
 
-
-def _windows(vm) -> bool:
-    """The VM reads as a Windows guest (its configured guest OS). Unknown: not Windows."""
-    try:
-        gid = str(getattr(getattr(vm, "config", None), "guestId", "") or "")
-    except Exception:  # noqa: BLE001
-        return False
-    return gid.lower().startswith("win")
 
 
 def reset(session: guest.GuestSession, deadline: float) -> None:

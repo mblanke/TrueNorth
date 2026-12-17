@@ -12,6 +12,7 @@ test_vsphere_provision.py, TestWindowsRoles.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import datetime as dt
 from types import SimpleNamespace
 
@@ -31,7 +32,8 @@ class FakeSession:
 
     def __init__(self, codes=(), fail_on: str = ""):
         self.vm = SimpleNamespace(name="dc01", guest=SimpleNamespace(toolsRunningStatus="guestToolsRunning"))
-        self.creds = guest.windows_credentials()
+        # Windows passwords, but not "windows" to reboot(): its uptime check is tested on its own.
+        self.creds = dataclasses.replace(guest.windows_credentials(), family="fake")
         self.codes = list(codes)
         self.fail_on = fail_on
         self.scripts: list[str] = []
@@ -144,7 +146,7 @@ def _win_rebooting(uptimes):
     """A Windows guest whose uptime checks answer ``uptimes`` in turn (seconds; None raises,
     as a command on a guest going down does). The clock moves 5 s per sleep."""
     s = FakeSession()
-    s.vm.config = SimpleNamespace(guestId="windows2019srv_64Guest")
+    s.creds = guest.windows_credentials()
     t = [0.0]
     s._clock = lambda: t[0]
 
@@ -159,11 +161,12 @@ def _win_rebooting(uptimes):
 
     def run(cmd, deadline, **kw):
         s.scripts.append(_decode(cmd.arguments))
-        up = answers.pop(0) if answers else 1
+        up = answers.pop(0) if answers else ("raw", 1)
         if up is None:
             raise RuntimeError("guest going down")
         t[0] += 1
-        return "failed", up
+        code = up[1] if isinstance(up, tuple) else roles.UPTIME_BASE + up  # ("raw", code): as is
+        return "failed", code
 
     s.run = run
     return s, t
@@ -173,7 +176,7 @@ def test_a_windows_reboot_waits_until_the_guest_itself_has_restarted():
     # Work site 2026-12-17: the old guest still answered 10 s after the request (uptime 1200 s).
     s, t = _win_rebooting([1200, None, 1240, 20])
     roles.reboot(s, 10_000)
-    assert len(s.scripts) == 4 and all("LastBootUpTime" in x for x in s.scripts)
+    assert len(s.scripts) == 4 and all("Stopwatch" in x for x in s.scripts)
     assert s.waits == 4  # once after Tools dropped, then once before each new check
 
 
@@ -191,11 +194,19 @@ def test_a_reboot_never_confirmed_gives_up_at_the_confirm_window(caplog):
     assert any("could not confirm the guest restarted" in r.getMessage() for r in caplog.records)
 
 
+@pytest.mark.parametrize("code", [0, 1, -1073741510, 99])
+def test_a_check_that_fails_as_the_old_guest_goes_down_is_no_answer(code):
+    # Not "rebooted": a script error (exit 1) or a killed process is not an uptime.
+    s, _ = _win_rebooting([("raw", code), ("raw", code), 20])
+    roles.reboot(s, 10_000)
+    assert len(s.scripts) == 3
+
+
 def test_a_guest_not_known_as_windows_is_not_asked_its_uptime():
     s = FakeSession()
     s.vm.RebootGuest = lambda: None
     s._sleep = lambda _: setattr(s.vm.guest, "toolsRunningStatus", "guestToolsNotRunning")
-    s.vm.config = SimpleNamespace(guestId="ubuntu64Guest")
+    s.creds = guest.linux_credentials() if hasattr(guest, "linux_credentials") else SimpleNamespace(family="linux")
     roles.reboot(s, 100)
     assert s.scripts == []
 
@@ -276,6 +287,9 @@ class PromotingOps:
             if self.auth_lost:
                 self.lost_at = self.clock[0] + self.lose_after
             self.procs[pid] = SimpleNamespace(endTime=None, exitCode=None)  # never seen to end
+        elif "Stopwatch" in script:  # the reboot's uptime check: seconds since its last restart
+            since = self.reboot_times[-1] if self.reboot_times else -3600.0
+            self.procs[pid] = SimpleNamespace(endTime="t", exitCode=roles.UPTIME_BASE + int(self.clock[0] - since))
         elif "DomainRole" in script:
             failing = self.dc_errors > 0
             self.dc_errors -= 1
@@ -426,7 +440,8 @@ def test_a_plain_hang_with_the_login_intact_still_times_out_without_a_reboot():
     out = roles.install(s, _dc(ad_forest_root=True), 1800)
     assert out["ad-ds"] == {"status": "failed", "detail": "Install-ADDSForest timeout (exit None)"}
     assert ops.reboots == 1  # the feature reboot only
-    assert ops.terminated == [2]
+    (pid,) = ops.terminated  # the promotion itself, and nothing else
+    assert "Install-ADDSForest" in ops.scripts[pid - 1]
 
 
 def test_faults_broken_up_by_good_listings_are_transient_and_named_in_the_timeout():
