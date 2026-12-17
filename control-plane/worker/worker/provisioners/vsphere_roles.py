@@ -49,6 +49,16 @@ logger = logging.getLogger(__name__)
 POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 EXIT_REBOOT = 3010  # Windows: success, restart required
 REBOOT_GRACE = 120  # seconds to see VMware Tools drop after a reboot request
+# A Windows guest is taken as restarted only once its own uptime is shorter than the time
+# since the reboot request: Tools can blip off as shutdown starts while the old guest still
+# takes logins (work site 2026-12-17: a command started 10 s after the request ran on the
+# old guest, died with it, and was polled for 28 minutes). Each check waits at most
+# UPTIME_CHECK_WAIT; confirming gives up after REBOOT_CONFIRM_WAIT (then as before).
+UPTIME_CHECK_WAIT = 60
+UPTIME_SLACK = 30
+REBOOT_CONFIRM_WAIT = 900
+UPTIME_SCRIPT = ("$b = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime; "
+                 "exit [int][Math]::Min(((Get-Date) - $b).TotalSeconds, 2000000000)")
 # Seconds of unbroken login faults during Install-ADDSForest before the promotion is taken
 # to own the login and the guest is rebooted. The SAM is converted part-way through the
 # promotion, so this also leaves the rest of it time to finish. Not measured on hardware:
@@ -160,10 +170,37 @@ def reboot(session: guest.GuestSession, deadline: float) -> None:
         return before is not None and now is not None and now != before
 
     vm.RebootGuest()
-    grace = min(deadline, session._clock() + REBOOT_GRACE)
+    requested = session._clock()
+    grace = min(deadline, requested + REBOOT_GRACE)
     while session._clock() < grace and not restarted():
         session._sleep(session._poll)
     session.wait_ready(deadline)
+    if not _windows(vm):
+        return
+    confirm_by = min(deadline, requested + REBOOT_CONFIRM_WAIT)
+    while True:
+        try:
+            _, uptime = session.run(powershell("uptime", UPTIME_SCRIPT, frozenset()),
+                                    min(confirm_by, session._clock() + UPTIME_CHECK_WAIT))
+        except Exception:  # noqa: BLE001 — the old guest going down mid-check: look again
+            uptime = None
+        if uptime is not None and uptime <= session._clock() - requested + UPTIME_SLACK:
+            return
+        if session._clock() >= confirm_by:
+            logger.warning("%s: could not confirm the guest restarted (uptime %s s, %d s after the request)",
+                           getattr(vm, "name", ""), uptime, int(session._clock() - requested))
+            return
+        session._sleep(session._poll)
+        session.wait_ready(deadline)
+
+
+def _windows(vm) -> bool:
+    """The VM reads as a Windows guest (its configured guest OS). Unknown: not Windows."""
+    try:
+        gid = str(getattr(getattr(vm, "config", None), "guestId", "") or "")
+    except Exception:  # noqa: BLE001
+        return False
+    return gid.lower().startswith("win")
 
 
 def reset(session: guest.GuestSession, deadline: float) -> None:

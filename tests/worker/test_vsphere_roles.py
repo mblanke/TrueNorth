@@ -140,6 +140,66 @@ def test_reboot_waits_for_tools_to_drop_then_for_the_login():
     assert seen == ["reboot"] and s.waits == 1
 
 
+def _win_rebooting(uptimes):
+    """A Windows guest whose uptime checks answer ``uptimes`` in turn (seconds; None raises,
+    as a command on a guest going down does). The clock moves 5 s per sleep."""
+    s = FakeSession()
+    s.vm.config = SimpleNamespace(guestId="windows2019srv_64Guest")
+    t = [0.0]
+    s._clock = lambda: t[0]
+
+    def sleep(d):
+        t[0] += d or 5
+        s.vm.guest.toolsRunningStatus = "guestToolsNotRunning"  # the blip as shutdown starts
+
+    s._sleep = sleep
+    s._poll = 5
+    s.vm.RebootGuest = lambda: None
+    answers = list(uptimes)
+
+    def run(cmd, deadline, **kw):
+        s.scripts.append(_decode(cmd.arguments))
+        up = answers.pop(0) if answers else 1
+        if up is None:
+            raise RuntimeError("guest going down")
+        t[0] += 1
+        return "failed", up
+
+    s.run = run
+    return s, t
+
+
+def test_a_windows_reboot_waits_until_the_guest_itself_has_restarted():
+    # Work site 2026-12-17: the old guest still answered 10 s after the request (uptime 1200 s).
+    s, t = _win_rebooting([1200, None, 1240, 20])
+    roles.reboot(s, 10_000)
+    assert len(s.scripts) == 4 and all("LastBootUpTime" in x for x in s.scripts)
+    assert s.waits == 4  # once after Tools dropped, then once before each new check
+
+
+def test_a_windows_reboot_confirmed_at_once_checks_once():
+    s, _ = _win_rebooting([8])
+    roles.reboot(s, 10_000)
+    assert len(s.scripts) == 1 and s.waits == 1
+
+
+def test_a_reboot_never_confirmed_gives_up_at_the_confirm_window(caplog):
+    caplog.set_level("WARNING")
+    s, t = _win_rebooting([5000] * 10_000)
+    roles.reboot(s, 10_000)
+    assert roles.REBOOT_CONFIRM_WAIT <= t[0] < roles.REBOOT_CONFIRM_WAIT + 70
+    assert any("could not confirm the guest restarted" in r.getMessage() for r in caplog.records)
+
+
+def test_a_guest_not_known_as_windows_is_not_asked_its_uptime():
+    s = FakeSession()
+    s.vm.RebootGuest = lambda: None
+    s._sleep = lambda _: setattr(s.vm.guest, "toolsRunningStatus", "guestToolsNotRunning")
+    s.vm.config = SimpleNamespace(guestId="ubuntu64Guest")
+    roles.reboot(s, 100)
+    assert s.scripts == []
+
+
 def test_netbios_name_is_the_first_label_capped_at_15():
     assert roles.netbios("corp.range.local") == "CORP"
     assert roles.netbios("a-very-long-domain-name.local") == "AVERYLONGDOMAIN"
