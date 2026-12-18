@@ -33,6 +33,10 @@ import { WikiSearchHit, WikiApiService, WikiSpace, WikiVisibility } from '@core/
             <label class="tn-kb-small" style="display:flex;gap:6px;align-items:center">
               <input type="checkbox" [ngModel]="showArchived()" (ngModelChange)="toggleArchived($event)"> Show archived
             </label>
+            <button mat-stroked-button type="button" [disabled]="loadingDocs()" (click)="loadDocs()"
+                    title="Add the built-in how-to pages this wiki lacks. Pages you have edited are not changed.">
+              {{ loadingDocs() ? 'Loading…' : 'Load built-in documentation' }}
+            </button>
             <button mat-stroked-button type="button" (click)="creating.set(!creating())">New space</button>
           }
         </div>
@@ -85,7 +89,7 @@ import { WikiSearchHit, WikiApiService, WikiSpace, WikiVisibility } from '@core/
               </div>
             </div>
           } @empty {
-            <p class="tn-kb-muted">{{ loading() ? 'Loading…' : isAdmin() ? 'No spaces yet. Create one to start writing.' : 'Nothing has been published yet.' }}</p>
+            <p class="tn-kb-muted">{{ loading() ? 'Loading…' : isAdmin() ? 'No spaces yet. Load the built-in documentation, or create a space to start writing.' : 'Nothing has been published yet.' }}</p>
           }
         </section>
       }
@@ -104,6 +108,7 @@ export class WikiHomeComponent implements OnInit {
   readonly loading = signal(true);
   readonly searching = signal(false);
   readonly creating = signal(false);
+  readonly loadingDocs = signal(false);
   readonly showArchived = signal(false);
   readonly isAdmin = computed(() => isAdminRole(this.auth.user()?.role));
 
@@ -146,6 +151,25 @@ export class WikiHomeComponent implements OnInit {
         this.load();
       },
       error: err => this.notify.error(apiErrorMessage(err, 'Could not create the space')),
+    });
+  }
+
+  loadDocs(): void {
+    this.loadingDocs.set(true);
+    this.wiki.loadDocs().subscribe({
+      next: r => {
+        this.loadingDocs.set(false);
+        const done = r.created || r.updated
+          ? `Built-in documentation loaded: ${r.created} new, ${r.updated} updated`
+          : 'The built-in documentation is already up to date';
+        const kept = r.kept?.length ? `. ${r.kept.length} page(s) you edited were kept as they are.` : '';
+        this.notify.success(done + kept);
+        this.load();
+      },
+      error: err => {
+        this.loadingDocs.set(false);
+        this.notify.error(apiErrorMessage(err, 'Could not load the built-in documentation'));
+      },
     });
   }
 

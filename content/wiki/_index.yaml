@@ -1,0 +1,8 @@
+# The spaces the built-in documentation creates, in the order the wiki lists them
+# (app/wiki_seed.py). A folder per space holds _space.yaml and its pages.
+spaces:
+  - start-here
+  - students
+  - instructors
+  - administration
+  - authoring

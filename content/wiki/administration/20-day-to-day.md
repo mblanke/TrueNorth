@@ -1,0 +1,48 @@
+---
+title: Day to day
+tags: administration,operations,routine
+---
+
+# Day to day
+
+This section is for whoever runs TrueNorth after it is installed: the platform administrator and the range operators who look after the TrueNorth server, vCenter and the network. It assumes the site was installed with the install guide. Anything done on the TrueNorth server itself is done by the platform operator; the commands are in the repository's runbooks (`docs/guides/06-operations-runbook.md` and `docs/runbooks/`), not on these pages.
+
+## Daily (about five minutes)
+
+| Check | Where |
+|---|---|
+| The system is healthy | **Admin → Admin → System Health**, and the service list on the server: [Health and status](wiki:administration/health-and-status) |
+| No alert is firing | Read alerts on the server: [Health and status](wiki:administration/health-and-status) |
+| Last night's backup succeeded and was copied off the host | [Backup and restore](wiki:administration/backup-and-restore) |
+| Session approvals | **Awaiting approval**: [Approving class sessions](wiki:administration/approving-sessions) |
+
+## Weekly
+
+| Check | Where |
+|---|---|
+| Disk below 80 percent; certificate expiry | [Health and status](wiki:administration/health-and-status) |
+| AD status sync: last night's run and what it found | **Admin → Users → AD Sync**: [AD status sync](wiki:administration/ad-status-sync) |
+| Feeds: each source's last pull or import, no error | **Calendar → Content → Feeds**: [Content feeds](wiki:administration/content-feeds) |
+| Stale content | [Content calendar and the review clock](wiki:administration/content-calendar-and-review) |
+
+Containers restart on their own after a server reboot. After any reboot, still check the service list (ask the platform operator) and System Health.
+
+## Quarterly and per release
+
+| When | Do | Page |
+|---|---|---|
+| Quarterly | The restore drill; confirm with the platform operators that the key custodians are still named and the site's secrets are still held | [Backup and restore](wiki:administration/backup-and-restore) |
+| Each release | Upgrade, with a rollback plan | [Upgrade](wiki:administration/upgrade) |
+
+## The pages in this section
+
+- [Health and status](wiki:administration/health-and-status): System Health, alerts, disk and certificates.
+- [Audit and logs](wiki:administration/audit-and-logs): the audit log and where service logs are.
+- [Capacity and labs](wiki:administration/capacity-and-labs): the cluster load, bookings and labs.
+- [Templates and ranges in operation](wiki:administration/templates-and-ranges-in-operation): golden images, stuck ranges, the isolation check.
+- [Common problems](wiki:administration/common-problems): symptom, cause, fix.
+- [Runbooks](wiki:administration/runbooks): backup, upgrade, key rotation, incident, on-call.
+
+## Quick checklist
+
+**Daily:** System Health green; no firing alert; the service list clean; last night's backup and its off-host copy confirmed by the platform operator. **Weekly:** disk below 80 percent and the certificate expiry date noted; AD Sync panel read; Feeds panel without errors. **Quarterly:** restore drill done and failed back; escrow custodians and vault password confirmed. **Each upgrade:** release notes read; window agreed; last backup off the host.

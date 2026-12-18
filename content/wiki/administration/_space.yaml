@@ -1,0 +1,4 @@
+name: "Administration and operations"
+description: "First-day setup, running the platform day to day, runbooks, users and access, support and the wiki. Staff only."
+icon: admin_panel_settings
+visibility: staff

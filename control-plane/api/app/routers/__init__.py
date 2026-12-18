@@ -52,6 +52,7 @@ from .threat_intel import router as threat_intel_router
 from .ticket_triage import router as ticket_triage_router
 from .tickets import router as tickets_router
 from .wiki import router as wiki_router
+from .wiki_docs import router as wiki_docs_router
 from .wiki_images import router as wiki_images_router
 
 __all__ = [
@@ -103,6 +104,7 @@ __all__ = [
     "greyspace_router",
     "scenario_executions_router",
     "wiki_router",
+    "wiki_docs_router",
     "wiki_images_router",
     "ticket_triage_router",
     "tickets_router",

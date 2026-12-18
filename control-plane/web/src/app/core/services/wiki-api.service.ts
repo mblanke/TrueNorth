@@ -20,6 +20,7 @@ export type WikiPageUpdate = S['WikiPageUpdate'];
 export type WikiRevision = Required<S['WikiRevisionListOut']> & { body?: string };
 export type WikiSearchHit = S['WikiSearchHit'];
 export type WikiImage = Required<S['WikiImageOut']>;
+export type WikiDocsLoad = S['WikiDocsLoadOut'];
 
 /** Client for `/wiki` (control-plane/api/app/routers/wiki.py). */
 @Injectable({ providedIn: 'root' })
@@ -92,5 +93,9 @@ export class WikiApiService {
   /** The image bytes, fetched with the user's token (an <img> tag cannot send one). */
   imageBlob(id: string): Observable<Blob> {
     return this.http.get(`${this.base}/images/${id}`, { responseType: 'blob' });
+  }
+  /** Create the built-in spaces and pages this tenant lacks (admin). Pages anyone edited are left alone. */
+  loadDocs(): Observable<WikiDocsLoad> {
+    return this.http.post<WikiDocsLoad>(`${this.base}/docs/load`, {});
   }
 }
