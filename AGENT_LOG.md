@@ -590,3 +590,20 @@
 - Main CI on #633's merge failed only on a GitHub API rate limit in packer init; re-run pending.
 - Next: tag rc28 once main CI is green, then at the office install rc28, destroy the rc27 C211
   range, rebuild, certify (owner's local checklist NEXT-VISIT-rc28.md). Issue #629 still open.
+
+## 2026-12-17/18 (Mac) — last office day of 2026: rc28 on site, #635 + #636, rc29; back 2027-01-11
+- rc28 installed on the work host. #632 held on all 9 domain controllers built that day (17
+  recoveries from a lost login during Install-ADDSForest, no ad-ds failure).
+- C211 rebuild failed at ws-01's domain join: right after the guest restart, Tools answered for
+  the old guest and the join ran there and hung. #635: a Windows guest confirms a new boot by its
+  boot-relative uptime (proven on hardware: counter reset after a restart); adversarial review
+  made it fail closed.
+- Class of 10: 8 ranges built at once, all failed on Windows 11 Sysprep past the 600 s guest-IP
+  wait (#637); 2 seats got no range (#638). Owner approved raising the site's guest-IP wait to
+  1500 s and the build budget to 5400 s: set on the host and in the owner's site inventory.
+  The link dropped before the worker restart and the 9 destroys were confirmed.
+- Roll call refused every Student until the tenant's roll-call email domains were set.
+- cmi5 CI lane broke upstream (unpinned nodemon on Node 14): fixed by #636. #635 merged after it.
+- rc29 = #635 + #636, notes in docs/release-notes/v1.2.0-rc29.md.
+- Next (2027-01-11, owner's local checklist NEXT-VISIT-rc29.md): confirm the destroys, install
+  rc29, rebuild C211 and certify it, then the class of 10. Issue #629 still parked.
