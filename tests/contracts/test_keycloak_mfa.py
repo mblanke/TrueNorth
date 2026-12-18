@@ -8,6 +8,7 @@ The behaviour itself is proven on the pinned Keycloak image by scripts/check_key
 * the privileged groups are derived from tn_registration_group_role_map and tn_mfa_roles,
   and the spec's default list (used by CI) equals that derivation;
 * the AMR mapper is on the truenorth-identity scope, the same one CI adds;
+* every amr reference counts as long as the sign-in's level does, so refreshed tokens keep it;
 * the admin token reaches keycloak_mfa.py on stdin, with no_log;
 * the realm file holds no authentication flows (they did not import on Keycloak 24);
 * the installer's roles match the API's defaults, and production requires all of them.
@@ -68,6 +69,28 @@ def test_admin_token_goes_on_stdin_with_no_log():
 def test_the_mfa_tasks_run_last_in_the_role():
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
     assert tasks[-1]["ansible.builtin.include_tasks"] == "mfa.yml"
+
+
+def _configs(nodes: list[dict]):
+    for node in nodes:
+        if node.get("config"):
+            yield node["config"]
+        yield from _configs(node.get("executions") or [])
+
+
+def test_every_amr_reference_lasts_as_long_as_the_level_of_authentication():
+    """Keycloak 24 drops an amr reference older than its max age, and the default is 0:
+    a token refreshed five minutes after an OTP sign-in had amr [] and the API answered
+    403 mfa_required, sending the user back to sign in (TN-MGMT01, 2026-11-30)."""
+    configs = list(_configs(SPEC["flow"]))
+    refs = [c for c in configs if "default.reference.value" in c]
+    levels = {c["loa-max-age"] for c in configs if "loa-max-age" in c}
+    assert {c["default.reference.value"] for c in refs} == {"pwd", "otp"}
+    assert levels == {"36000"}
+    for c in refs:
+        assert c.get("default.reference.maxAge") == "36000", c
+    # A longer browser session than that would send staff to step-up when it ran out.
+    assert int(DEFAULTS["tn_kc_realm_settings"]["ssoSessionMaxLifespan"]) <= 36000
 
 
 def test_amr_mapper_is_on_the_identity_scope_as_in_ci():

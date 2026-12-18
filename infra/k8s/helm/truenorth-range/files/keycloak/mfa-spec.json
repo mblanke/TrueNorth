@@ -76,7 +76,8 @@
               "requirement": "REQUIRED",
               "config_alias": "tn-amr-pwd",
               "config": {
-                "default.reference.value": "pwd"
+                "default.reference.value": "pwd",
+                "default.reference.maxAge": "36000"
               }
             },
             {
@@ -107,7 +108,8 @@
                   "requirement": "REQUIRED",
                   "config_alias": "tn-amr-otp",
                   "config": {
-                    "default.reference.value": "otp"
+                    "default.reference.value": "otp",
+                    "default.reference.maxAge": "36000"
                   }
                 }
               ]
@@ -133,7 +135,8 @@
               "requirement": "REQUIRED",
               "config_alias": "tn-amr-otp-stepup",
               "config": {
-                "default.reference.value": "otp"
+                "default.reference.value": "otp",
+                "default.reference.maxAge": "36000"
               }
             }
           ]

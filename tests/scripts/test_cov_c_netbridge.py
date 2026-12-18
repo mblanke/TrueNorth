@@ -10,8 +10,10 @@ only."""
 from __future__ import annotations
 
 import importlib.util
+import shutil
 import socket
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -26,9 +28,13 @@ _spec.loader.exec_module(mod)
 
 
 @pytest.fixture
-def echo_sock(tmp_path):
-    """A Unix-socket echo server: whatever one client sends comes back once."""
-    sock_path = tmp_path / "echo.sock"
+def echo_sock():
+    """A Unix-socket echo server: whatever one client sends comes back once.
+
+    The socket lives in a short /tmp dir, not tmp_path: AF_UNIX paths are capped at
+    104 bytes on macOS and pytest's tmp_path there is longer than that."""
+    sock_dir = Path(tempfile.mkdtemp(prefix="nb", dir="/tmp"))
+    sock_path = sock_dir / "echo.sock"
     stop = threading.Event()
     srv = socket.socket(socket.AF_UNIX)
     srv.bind(str(sock_path))
@@ -54,6 +60,7 @@ def echo_sock(tmp_path):
     threading.Thread(target=serve, daemon=True).start()
     yield sock_path
     stop.set()
+    shutil.rmtree(sock_dir, ignore_errors=True)
 
 
 def _free_tcp_port() -> int:
