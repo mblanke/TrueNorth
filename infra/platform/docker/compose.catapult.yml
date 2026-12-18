@@ -73,6 +73,31 @@ services:
   cts:
     build:
       context: https://github.com/adlnet/CATAPULT.git#31a83baf0e4dad34233cc34d76818199fd60e83b:cts
+      # Upstream's cts/Dockerfile at that commit (Apache-2.0, Rustici Software), with one change:
+      # nodemon is pinned. It ran `npm install -g nodemon` unpinned, and nodemon 3.1.12+ pulls
+      # minimatch 10 / brace-expansion 5, whose `??=` does not parse on the image's Node 14,
+      # so the CTS never started (2026-12-17). 3.1.11 is the last release on minimatch 3.
+      dockerfile_inline: |
+        FROM node:14.17.3-alpine AS client-build
+        WORKDIR /usr/src/app
+        COPY --chown=node:node client /usr/src/app
+        RUN npm ci
+        RUN npm run build
+
+        FROM node:14.17.3-alpine
+        RUN apk add dumb-init
+        ENV NODE_ENV production
+        WORKDIR /usr/src/app
+        COPY --chown=node:node entrypoint.sh /usr/src/app
+        COPY --chown=node:node service /usr/src/app
+        COPY --chown=node:node migrations /usr/src/app/migrations
+        COPY --chown=node:node --from=client-build /usr/src/app/dist /usr/src/app/client
+        RUN rm package-lock.json && npm install && npm ci --only=production
+        RUN npm install -g nodemon@3.1.11
+        USER node
+        ENTRYPOINT []
+        CMD ["dumb-init", "./entrypoint.sh"]
+        EXPOSE 3399/tcp
     depends_on:
       rdbms:
         condition: service_healthy
